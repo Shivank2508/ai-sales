@@ -4,13 +4,17 @@ import { CampaignExecutionService } from "../services/CampaignExecutionService";
 import { AICampaignService } from "../services/AICampaignService";
 import { LeadModel } from "../../leads/lead.model";
 import { TwilioService } from "../../voice/twilio.service";
+import { TelnyxService } from "../../voice/telnyx.service";
+import { ExotelService } from "../../voice/exotel.service";
 
 export class CampaignController {
     constructor(
         private readonly campaignService = new CampaignService(),
         private readonly executionService = new CampaignExecutionService(),
         private readonly aiCampaignService = new AICampaignService(),
-        private readonly twilioService = new TwilioService()
+        private readonly twilioService = new TwilioService(),
+        private readonly telnyxService = new TelnyxService(),
+        private readonly exotelService = new ExotelService()
     ) {}
 
     create = async (req: Request, res: Response, next: NextFunction) => {
@@ -305,13 +309,33 @@ export class CampaignController {
                 });
             }
 
-            const result = await this.twilioService.initiateCall({
-                to,
-                campaignId,
-                leadId,
-                conversationId: req.body.conversationId,
-                surveySessionId: req.body.surveySessionId,
-            });
+            const provider = process.env.TELEPHONY_PROVIDER || "exotel";
+            let result;
+            if (provider === "exotel" || Boolean(process.env.EXOTEL_ACCOUNT_SID)) {
+                result = await this.exotelService.initiateCall({
+                    to,
+                    campaignId,
+                    leadId,
+                    conversationId: req.body.conversationId,
+                    surveySessionId: req.body.surveySessionId,
+                });
+            } else if (provider === "telnyx" || Boolean(process.env.TELNYX_API_KEY)) {
+                result = await this.telnyxService.initiateCall({
+                    to,
+                    campaignId,
+                    leadId,
+                    conversationId: req.body.conversationId,
+                    surveySessionId: req.body.surveySessionId,
+                });
+            } else {
+                result = await this.twilioService.initiateCall({
+                    to,
+                    campaignId,
+                    leadId,
+                    conversationId: req.body.conversationId,
+                    surveySessionId: req.body.surveySessionId,
+                });
+            }
 
             return res.json({
                 success: true,
@@ -319,10 +343,10 @@ export class CampaignController {
                 data: result,
             });
         } catch (error: any) {
-            console.error("[CampaignController] callLeadTwilio error:", error);
+            console.error("[CampaignController] callLead error:", error);
             return res.status(error.status || 500).json({
                 success: false,
-                message: error.message || "Twilio call failed",
+                message: error.message || "Call failed",
                 code: error.code,
                 moreInfo: error.moreInfo,
             });

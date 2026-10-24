@@ -17,6 +17,8 @@ import analyticsRoutes from "./modules/analytics/routes/analytics.routes";
 import businessInsightsRoutes from "./modules/insights/routes/business-insights.routes";
 
 import twilioRoutes from "./modules/voice/twilio.routes";
+import telnyxRoutes from "./modules/voice/telnyx.routes";
+import exotelRoutes from "./modules/voice/exotel.routes";
 
 const app = express();
 app.use(express.json());
@@ -46,6 +48,12 @@ app.use("/api/voice", voiceRoutes);
 
 app.use("/voice/twilio", twilioRoutes);
 app.use("/api/voice/twilio", twilioRoutes);
+
+app.use("/voice/telnyx", telnyxRoutes);
+app.use("/api/voice/telnyx", telnyxRoutes);
+
+app.use("/voice/exotel", exotelRoutes);
+app.use("/api/voice/exotel", exotelRoutes);
 
 app.use("/chat", chatRoutes);
 app.use("/api/chat", chatRoutes);

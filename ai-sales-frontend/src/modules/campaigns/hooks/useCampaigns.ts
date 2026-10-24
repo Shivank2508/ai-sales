@@ -165,3 +165,19 @@ export const useTwilioStatus = () => {
   });
 };
 
+export const useTelnyxStatus = () => {
+  return useQuery({
+    queryKey: ["telnyx", "status"],
+    queryFn: () => campaignApi.getTelnyxStatus(),
+    staleTime: 30000,
+  });
+};
+
+export const useExotelStatus = () => {
+  return useQuery({
+    queryKey: ["exotel", "status"],
+    queryFn: () => campaignApi.getExotelStatus(),
+    staleTime: 30000,
+  });
+};
+

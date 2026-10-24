@@ -7,6 +7,8 @@ import { LeadModel } from "../../leads/lead.model";
 import { SurveyExecutionService } from "../../survey/services/SurveyExecutionService";
 import { ChatRepository } from "../../chat/chat.repository";
 import { TwilioService } from "../../voice/twilio.service";
+import { TelnyxService } from "../../voice/telnyx.service";
+import { ExotelService } from "../../voice/exotel.service";
 
 export class CampaignExecutionService {
     constructor(
@@ -14,7 +16,9 @@ export class CampaignExecutionService {
         private readonly campaignLeadRepository = new CampaignLeadRepository(),
         private readonly surveyExecutionService = new SurveyExecutionService(),
         private readonly chatRepository = new ChatRepository(),
-        private readonly twilioService = new TwilioService()
+        private readonly twilioService = new TwilioService(),
+        private readonly telnyxService = new TelnyxService(),
+        private readonly exotelService = new ExotelService()
     ) {}
 
     /**
@@ -143,23 +147,46 @@ export class CampaignExecutionService {
                     }
                 }
 
-                // 3. If action is CALL, trigger real-time Twilio voice call outreach
-                let twilioCallSid: string | undefined;
+                // 3. If action is CALL, trigger real-time voice call outreach via Telnyx or Twilio
+                let telephonyCallId: string | undefined;
                 if (action === CampaignActionType.CALL) {
                     const targetLead = await LeadModel.findById(leadId).lean().exec();
                     if (targetLead?.phone) {
                         try {
-                            const callRes = await this.twilioService.initiateCall({
-                                to: targetLead.phone,
-                                campaignId,
-                                leadId,
-                                conversationId,
-                                surveySessionId,
-                            });
-                            twilioCallSid = callRes.callSid;
-                            console.log(`[CampaignExecution] Twilio outreach result for ${targetLead.phone}:`, callRes.message);
+                            const provider = process.env.TELEPHONY_PROVIDER || "exotel";
+                            if (provider === "exotel" || Boolean(process.env.EXOTEL_ACCOUNT_SID)) {
+                                const callRes = await this.exotelService.initiateCall({
+                                    to: targetLead.phone,
+                                    campaignId,
+                                    leadId,
+                                    conversationId,
+                                    surveySessionId,
+                                });
+                                telephonyCallId = callRes.callSid;
+                                console.log(`[CampaignExecution] Exotel outreach result for ${targetLead.phone}:`, callRes.message);
+                            } else if (provider === "telnyx" || Boolean(process.env.TELNYX_API_KEY)) {
+                                const callRes = await this.telnyxService.initiateCall({
+                                    to: targetLead.phone,
+                                    campaignId,
+                                    leadId,
+                                    conversationId,
+                                    surveySessionId,
+                                });
+                                telephonyCallId = callRes.callId;
+                                console.log(`[CampaignExecution] Telnyx outreach result for ${targetLead.phone}:`, callRes.message);
+                            } else {
+                                const callRes = await this.twilioService.initiateCall({
+                                    to: targetLead.phone,
+                                    campaignId,
+                                    leadId,
+                                    conversationId,
+                                    surveySessionId,
+                                });
+                                telephonyCallId = callRes.callSid;
+                                console.log(`[CampaignExecution] Twilio outreach result for ${targetLead.phone}:`, callRes.message);
+                            }
                         } catch (callErr: any) {
-                            console.warn(`[CampaignExecution] Twilio call failed for lead ${leadId}:`, callErr?.message);
+                            console.warn(`[CampaignExecution] Telephony call failed for lead ${leadId}:`, callErr?.message);
                         }
                     }
                 }
@@ -173,7 +200,7 @@ export class CampaignExecutionService {
                         conversationId: conversationId ? new mongoose.Types.ObjectId(conversationId) : undefined,
                         surveySessionId: surveySessionId ? new mongoose.Types.ObjectId(surveySessionId) : undefined,
                         lastContactedAt: new Date(),
-                        metadata: twilioCallSid ? { twilioCallSid } : undefined,
+                        metadata: telephonyCallId ? { telephonyCallId, twilioCallSid: telephonyCallId } : undefined,
                     }
                 );
 

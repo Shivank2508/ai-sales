@@ -279,4 +279,51 @@ export const campaignApi = {
     const res = await axiosInstance.get("/api/voice/twilio/status");
     return res.data?.data;
   },
+
+  // GET Telnyx Direct Carrier status
+  async getTelnyxStatus(): Promise<{
+    configured: boolean;
+    provider: string;
+    hasApiKey: boolean;
+    hasPhoneNumber: boolean;
+    phoneNumber?: string | null;
+    connectionId?: string;
+    texmlAppId?: string;
+    publicUrl: string;
+    webhookUrls?: Record<string, string>;
+  }> {
+    const res = await axiosInstance.get("/api/voice/telnyx/status");
+    return res.data?.data;
+  },
+
+  // CALL with Telnyx
+  async callWithTelnyx(payload: { to: string; campaignId?: string; leadId?: string }) {
+    const res = await axiosInstance.post("/api/voice/telnyx/call", payload);
+    return res.data;
+  },
+
+  // GET Exotel Indian Telephony status
+  async getExotelStatus(): Promise<{
+    configured: boolean;
+    provider: string;
+    hasAccountSid: boolean;
+    accountSid?: string | null;
+    hasApiKey: boolean;
+    hasApiToken: boolean;
+    hasCallerId: boolean;
+    callerId?: string | null;
+    appId?: string | null;
+    subdomain: string;
+    publicUrl: string;
+    webhookUrls?: Record<string, string>;
+  }> {
+    const res = await axiosInstance.get("/api/voice/exotel/status");
+    return res.data?.data;
+  },
+
+  // CALL with Exotel
+  async callWithExotel(payload: { to: string; campaignId?: string; leadId?: string }) {
+    const res = await axiosInstance.post("/api/voice/exotel/call", payload);
+    return res.data;
+  },
 };
