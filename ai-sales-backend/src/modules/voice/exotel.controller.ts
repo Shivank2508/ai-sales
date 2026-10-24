@@ -110,7 +110,7 @@ export class ExotelController {
             const last10 = digits.slice(-10);
 
             if (last10.length === 10) {
-                const lead = await LeadModel.findOne({
+                const lead: any = await LeadModel.findOne({
                     phone: { $regex: last10 },
                 }).sort({ updatedAt: -1 });
 
