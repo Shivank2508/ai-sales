@@ -40,7 +40,9 @@ export class LLMService {
     public static async generateJSON<T = any>(
         systemPrompt: string,
         userPrompt: string,
-        schemaDescription?: string
+        schemaDescription?: string,
+        /** Per-provider limits, for callers that cannot wait (live calls). */
+        requestOptions?: { timeout?: number; maxRetries?: number }
     ): Promise<T> {
         const fullSystemPrompt = `${systemPrompt}\n\nIMPORTANT: You must return ONLY valid, raw JSON (no markdown formatting, no \`\`\`json wrappers, no extra explanation).${
             schemaDescription ? `\n\nJSON Schema / Structure:\n${schemaDescription}` : ""
@@ -60,7 +62,7 @@ export class LLMService {
                     ],
                     temperature: 0.1,
                     response_format: { type: "json_object" },
-                });
+                }, requestOptions);
                 rawResponse = response.choices[0]?.message?.content || "";
                 if (rawResponse) {
                     return this.parseJSON<T>(rawResponse);
@@ -82,7 +84,7 @@ export class LLMService {
                     ],
                     temperature: 0.1,
                     response_format: { type: "json_object" },
-                });
+                }, requestOptions);
                 rawResponse = response.choices[0]?.message?.content || "";
                 if (rawResponse) {
                     return this.parseJSON<T>(rawResponse);
@@ -104,7 +106,7 @@ export class LLMService {
                     ],
                     temperature: 0.1,
                     response_format: { type: "json_object" },
-                });
+                }, requestOptions);
                 rawResponse = response.choices[0]?.message?.content || "";
                 if (rawResponse) {
                     return this.parseJSON<T>(rawResponse);

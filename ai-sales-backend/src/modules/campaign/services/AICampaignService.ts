@@ -272,13 +272,14 @@ Return JSON matching this schema:
             skipTTS?: boolean;
         } = {}
     ): Promise<any> {
-        const campaign: any = await CampaignModel.findById(campaignId);
+        // Every database round trip is silence on the call, so independent work runs in parallel
+        const isId = (id?: string) => Boolean(id && mongoose.Types.ObjectId.isValid(id));
+        const [campaign, lead, requestedSurvey]: any[] = await Promise.all([
+            CampaignModel.findById(campaignId),
+            isId(leadId) ? LeadModel.findById(leadId) : null,
+            isId(options.surveyId) ? SurveyModel.findById(options.surveyId) : null,
+        ]);
         if (!campaign) throw new Error("Campaign not found");
-
-        let lead: any = null;
-        if (leadId && mongoose.Types.ObjectId.isValid(leadId)) {
-            lead = await LeadModel.findById(leadId);
-        }
         if (!lead) throw new Error("Lead not found. Please select a valid lead to call.");
 
         let conversationId = options.conversationId;
@@ -286,9 +287,9 @@ Return JSON matching this schema:
 
         // 2. Resolve Survey & Questions
         let effectiveSurveyId = options.surveyId || campaign.surveyId?.toString();
-        let surveyDoc: any = null;
+        let surveyDoc: any = requestedSurvey;
 
-        if (effectiveSurveyId && mongoose.Types.ObjectId.isValid(effectiveSurveyId)) {
+        if (!surveyDoc && effectiveSurveyId && mongoose.Types.ObjectId.isValid(effectiveSurveyId)) {
             surveyDoc = await SurveyModel.findById(effectiveSurveyId);
         }
 
@@ -321,6 +322,16 @@ Return JSON matching this schema:
             conversationId = (conv as any)._id.toString();
         }
 
+        const userMessageSaved = options.customerReply?.trim()
+            ? this.chatRepository.addMessage({
+                conversationId: conversationId!,
+                role: "USER",
+                content: options.customerReply.trim(),
+            }).catch((err: any) => {
+                console.warn("[callLeadWithAI] Could not save customer message:", err.message);
+            })
+            : undefined;
+
 
         let surveyQuestionsList: any[] = [];
         let currentQuestion: any = null;
@@ -328,7 +339,16 @@ Return JSON matching this schema:
         let isCompleted = false;
 
         if (effectiveSurveyId) {
-            surveyQuestionsList = await this.surveyQuestionRepository.findBySurveyId(effectiveSurveyId);
+            const [questions, session] = await Promise.all([
+                this.surveyQuestionRepository.findBySurveyId(effectiveSurveyId),
+                surveySessionId
+                    ? this.surveyExecutionService.getSurveySession(surveySessionId).catch((err: any) => {
+                        console.warn("[callLeadWithAI] getSurveySession error:", err.message);
+                        return null;
+                    })
+                    : null,
+            ]);
+            surveyQuestionsList = questions;
 
             if (!surveySessionId) {
                 try {
@@ -345,16 +365,11 @@ Return JSON matching this schema:
                     console.warn("[callLeadWithAI] startSurvey error:", err.message);
                 }
             } else {
-                try {
-                    const session = await this.surveyExecutionService.getSurveySession(surveySessionId);
-                    sessionAnswers = session?.answers || [];
-                    isCompleted = session?.status === "completed";
+                sessionAnswers = session?.answers || [];
+                isCompleted = session?.status === "completed";
 
-                    if (!isCompleted) {
-                        currentQuestion = await this.surveyExecutionService.getCurrentQuestion(surveySessionId);
-                    }
-                } catch (err: any) {
-                    console.warn("[callLeadWithAI] getSurveySession error:", err.message);
+                if (!isCompleted) {
+                    currentQuestion = questions.find((q) => q.questionId === session?.currentQuestionId) || null;
                 }
             }
         }
@@ -458,13 +473,6 @@ Return JSON matching this schema:
                 speechText = mach3Turn.speechText;
                 currentQuestion = mach3Turn.currentQuestion;
                 isCompleted = mach3Turn.isCompleted;
-
-                if (surveySessionId) {
-                    try {
-                        const refreshed = await this.surveyExecutionService.getSurveySession(surveySessionId);
-                        sessionAnswers = refreshed?.answers || [];
-                    } catch {}
-                }
             } else if (isGuardSurvey && (!isCompleted || !options.customerReply)) {
                 const guardTurn = await this.handleGuardSurveyTurn({
                     lead,
@@ -479,13 +487,6 @@ Return JSON matching this schema:
                 speechText = guardTurn.speechText;
                 currentQuestion = guardTurn.currentQuestion;
                 isCompleted = guardTurn.isCompleted;
-
-                if (surveySessionId) {
-                    try {
-                        const refreshed = await this.surveyExecutionService.getSurveySession(surveySessionId);
-                        sessionAnswers = refreshed?.answers || [];
-                    } catch {}
-                }
             } else if (isTideSurvey && (!isCompleted || !options.customerReply)) {
                 const tideTurn = await this.handleTideSurveyTurn({
                     lead,
@@ -500,13 +501,6 @@ Return JSON matching this schema:
                 speechText = tideTurn.speechText;
                 currentQuestion = tideTurn.currentQuestion;
                 isCompleted = tideTurn.isCompleted;
-
-                if (surveySessionId) {
-                    try {
-                        const refreshed = await this.surveyExecutionService.getSurveySession(surveySessionId);
-                        sessionAnswers = refreshed?.answers || [];
-                    } catch {}
-                }
             } else {
                 const dynamicTurn = await this.handleDynamicSurveyTurn({
                     lead,
@@ -522,31 +516,6 @@ Return JSON matching this schema:
                 speechText = dynamicTurn.speechText;
                 currentQuestion = dynamicTurn.currentQuestion;
                 isCompleted = dynamicTurn.isCompleted;
-
-                if (surveySessionId) {
-                    try {
-                        const refreshed = await this.surveyExecutionService.getSurveySession(surveySessionId);
-                        sessionAnswers = refreshed?.answers || [];
-                    } catch {}
-                }
-            }
-        }
-
-        // Record messages in conversation repository
-        if (conversationId) {
-            if (options.customerReply?.trim()) {
-                await this.chatRepository.addMessage({
-                    conversationId,
-                    role: "USER",
-                    content: options.customerReply.trim(),
-                });
-            }
-            if (speechText?.trim()) {
-                await this.chatRepository.addMessage({
-                    conversationId,
-                    role: "ASSISTANT",
-                    content: speechText.trim(),
-                });
             }
         }
 
@@ -564,11 +533,28 @@ Return JSON matching this schema:
         // Busy or opted-out leads ended the call but did not complete the survey
         const leadStatus = earlyExitStatus
             ?? (isCompleted ? CampaignLeadStatus.COMPLETED : CampaignLeadStatus.CONTACTED);
-        await CampaignLeadModel.findOneAndUpdate(
-            { campaignId: new mongoose.Types.ObjectId(campaignId), leadId: new mongoose.Types.ObjectId(leadId) },
-            { status: leadStatus, lastContactedAt: new Date() },
-            { upsert: true }
-        );
+        const saveAssistantMessage = async () => {
+            await userMessageSaved; // Keeps the transcript in spoken order
+            if (conversationId && speechText?.trim()) {
+                await this.chatRepository.addMessage({
+                    conversationId,
+                    role: "ASSISTANT",
+                    content: speechText.trim(),
+                });
+            }
+        };
+        const [refreshedSession] = await Promise.all([
+            surveySessionId && options.customerReply
+                ? this.surveyExecutionService.getSurveySession(surveySessionId).catch(() => null)
+                : null,
+            saveAssistantMessage(),
+            CampaignLeadModel.findOneAndUpdate(
+                { campaignId: new mongoose.Types.ObjectId(campaignId), leadId: new mongoose.Types.ObjectId(leadId) },
+                { status: leadStatus, lastContactedAt: new Date() },
+                { upsert: true }
+            ),
+        ]);
+        if (refreshedSession) sessionAnswers = refreshedSession.answers || [];
 
         return {
             campaignId,
@@ -1378,7 +1364,7 @@ Return ONLY JSON.`;
                 max_tokens: 60,
                 temperature: 0.1,
                 response_format: { type: "json_object" }
-            });
+            }, { timeout: 4000, maxRetries: 0 });
 
             const content = res.choices[0]?.message?.content;
             if (content) {

@@ -106,7 +106,7 @@ export class AIAnswerExtractionService {
                         needsClarification: false,
                     };
                 }
-                if (/^(no|nope|nah|not really|never|negative|false|incorrect)\b/i.test(lower)) {
+                if (/^(no|nope|nah|not really|never|negative|false|incorrect|i didn't|i did not|i haven't|i have not|didn't|haven't)\b/i.test(lower)) {
                     return {
                         questionId: question.questionId,
                         rawAnswer: text,
@@ -292,7 +292,8 @@ Output JSON Format:
         const parsed = await LLMService.generateJSON<ExtractedAnswerResult>(
             systemPrompt,
             userPrompt,
-            schema
+            schema,
+            { timeout: 5000, maxRetries: 0 }
         );
 
         return {

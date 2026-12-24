@@ -34,6 +34,12 @@ interface LiveCaption {
   isInterim?: boolean;
 }
 
+// Browsers can take seconds to finalise a short word, so a transcript that stops
+// changing is accepted early: quickly for complete answers, slower for sentences.
+const SHORT_ANSWER = /^(yes|yeah|yep|no|nope|nah|know|maybe|haan|nahi|हाँ|हां|जी|नहीं|नो|शायद)[.!]?$/i;
+const SHORT_ANSWER_PAUSE_MS = 500;
+const SENTENCE_PAUSE_MS = 1300;
+
 export const AgentExecutionPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const { data: campaigns, isLoading: campaignsLoading } = useCampaigns();
@@ -438,7 +444,24 @@ export const AgentExecutionPage: React.FC = () => {
         setCallActivityState("listening");
       };
 
+      let submitted = false;
+      let pauseTimer: ReturnType<typeof setTimeout> | undefined;
+      const submit = (spokenText: string) => {
+        clearTimeout(pauseTimer);
+        // Ignore a recogniser that already answered or was replaced, muted or hung up
+        if (submitted || recognitionRef.current !== recognition) return;
+        submitted = true;
+        setLiveCaption({ speaker: "user", text: spokenText, isInterim: false });
+        setIsMicListening(false);
+        handleSendVoiceReplyRef.current(spokenText); // Always the latest function instance
+        try {
+          recognition.abort();
+        } catch (e) {}
+      };
+
       recognition.onresult = (event: any) => {
+        if (submitted) return;
+        clearTimeout(pauseTimer);
         let interim = "";
         let final = "";
         for (let i = event.resultIndex; i < event.results.length; ++i) {
@@ -451,17 +474,17 @@ export const AgentExecutionPage: React.FC = () => {
 
         if (interim) {
           setLiveCaption({ speaker: "user", text: interim, isInterim: true });
+          const heard = interim.trim();
+          if (heard && !final) {
+            pauseTimer = setTimeout(
+              () => submit(heard),
+              SHORT_ANSWER.test(heard) ? SHORT_ANSWER_PAUSE_MS : SENTENCE_PAUSE_MS
+            );
+          }
         }
 
         if (final && final.trim()) {
-          const spokenText = final.trim();
-          setLiveCaption({ speaker: "user", text: spokenText, isInterim: false });
-          setIsMicListening(false);
-          try {
-            recognition.abort();
-          } catch (e) {}
-          // ALWAYS invoke latest function via handleSendVoiceReplyRef
-          handleSendVoiceReplyRef.current(spokenText);
+          submit(final.trim());
         }
       };
 

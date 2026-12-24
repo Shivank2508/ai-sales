@@ -230,10 +230,8 @@ export class SurveyExecutionService {
             throw new Error(`Cannot submit answer. Session is already ${session.status}`);
         }
 
-        const currentQuestion = await this.questionRepository.findByQuestionId(
-            session.surveyId.toString(),
-            answerInput.questionId
-        );
+        const allQuestions = await this.questionRepository.findBySurveyId(session.surveyId.toString());
+        const currentQuestion = allQuestions.find((q) => q.questionId === answerInput.questionId);
 
         if (!currentQuestion) {
             throw new Error(`Question ${answerInput.questionId} not found in survey`);
@@ -282,11 +280,9 @@ export class SurveyExecutionService {
         }
 
         // Calculate progress
-        const allQuestions = await this.questionRepository.findBySurveyId(session.surveyId.toString());
         const totalCount = allQuestions.length || 1;
         const answeredCount = updatedSession.answers.length;
         const progress = Math.min(99, Math.round((answeredCount / totalCount) * 100));
-        await this.responseRepository.updateProgress(sessionId, progress);
 
         // Build answer map for condition evaluation
         const answersMap: Record<string, unknown> = {};
@@ -315,10 +311,7 @@ export class SurveyExecutionService {
         let nextQuestion: ISurveyQuestion | null = null;
 
         if (flowResult.nextQuestionId) {
-            nextQuestion = await this.questionRepository.findByQuestionId(
-                session.surveyId.toString(),
-                flowResult.nextQuestionId
-            );
+            nextQuestion = allQuestions.find((q) => q.questionId === flowResult.nextQuestionId) || null;
         }
 
         if (!nextQuestion) {
@@ -339,8 +332,10 @@ export class SurveyExecutionService {
             };
         }
 
-        await this.responseRepository.updateCurrentQuestion(sessionId, nextQuestion.questionId);
-        const finalSession = await this.responseRepository.findById(sessionId);
+        const [finalSession] = await Promise.all([
+            this.responseRepository.updateCurrentQuestion(sessionId, nextQuestion.questionId),
+            this.responseRepository.updateProgress(sessionId, progress),
+        ]);
 
         return {
             completed: false,
@@ -424,6 +419,10 @@ export class SurveyExecutionService {
         }
 
         let nextQuestion: ISurveyQuestion | null = null;
+        if (nextQuestionId && session.currentQuestionId === nextQuestionId) {
+            // submitAnswer already advanced the session here
+            return this.questionRepository.findByQuestionId(session.surveyId.toString(), nextQuestionId);
+        }
         if (nextQuestionId) {
             nextQuestion = await this.questionRepository.findByQuestionId(
                 session.surveyId.toString(),

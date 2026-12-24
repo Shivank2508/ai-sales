@@ -14,6 +14,8 @@ const RULES: Array<[RegExp, string]> = (
         ["नहीं (?:लिया|खरीदा|ख़रीदा)|nahi (?:liya|kharida)", "did not buy"],
         ["(?:जी|ji) (?:नहीं|नही|nahi)|नहीं|नही|nahi|nahin", "no"],
         ["(?:जी|ji) (?:हाँ|हां|haan)|हाँ|हां|हा|जी|haan ?ji|haan|bilkul|बिल्कुल|बिलकुल", "yes"],
+        ["नो", "no"],
+        ["यस", "yes"],
         ["शायद|shayad", "maybe"],
         ["टाइड", "tide"],
         ["सर्फ|सर्फ़", "surf"],
@@ -32,6 +34,9 @@ const RULES: Array<[RegExp, string]> = (
 ]);
 
 export function normalizeHindiReply(reply: string): string {
+    // Speech recognition often hears a lone "no" as "know"
+    if (/^know[.!]?$/i.test(reply.trim())) return "no";
+
     return RULES.reduce(
         (text, [pattern, english]) => text.replace(pattern, english),
         reply.normalize("NFC")
