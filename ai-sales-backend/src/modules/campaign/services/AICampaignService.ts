@@ -12,6 +12,7 @@ import { ChatRepository } from "../../chat/chat.repository";
 import { TextToSpeechService } from "../../voice/text-to-speech.service";
 import { AgentService } from "../../agent/agent.service";
 import { deepseek } from "../../../services/ai.openai";
+import { normalizeHindiReply } from "../utils/normalizeHindiReply";
 
 export interface GenerateCampaignInput {
     goal: string;
@@ -33,6 +34,12 @@ export interface AICampaignGeneratedData {
     estimatedBudget?: number;
     recommendedTimelineDays?: number;
 }
+
+function escapeRegex(value: string): string {
+    return (value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const CLARIFY_PREFIX = "Sorry, I didn't quite catch that.";
 
 export class AICampaignService {
     private surveyGeneratorInstance?: AISurveyGeneratorService;
@@ -272,33 +279,10 @@ Return JSON matching this schema:
         if (leadId && mongoose.Types.ObjectId.isValid(leadId)) {
             lead = await LeadModel.findById(leadId);
         }
-        if (!lead) {
-            lead = await LeadModel.findOne();
-        }
-        if (!lead) {
-            lead = await LeadModel.create({
-                firstName: "Alex",
-                lastName: "Morgan",
-                phone: "+91 98765 43210",
-                status: "NEW",
-            });
-        }
+        if (!lead) throw new Error("Lead not found. Please select a valid lead to call.");
 
         let conversationId = options.conversationId;
         let surveySessionId = options.surveySessionId;
-
-        // 1. Get or create conversation record
-        if (!conversationId || !mongoose.Types.ObjectId.isValid(conversationId)) {
-            const conv = await this.chatRepository.createConversation({
-                leadId: new mongoose.Types.ObjectId(leadId),
-                campaignId: new mongoose.Types.ObjectId(campaignId),
-                productId: campaign.productId,
-                channel: "VOICE",
-                title: `AI Voice Call with ${lead.name || lead.firstName || "Lead"} (${campaign.name})`,
-                status: "ACTIVE",
-            });
-            conversationId = (conv as any)._id.toString();
-        }
 
         // 2. Resolve Survey & Questions
         let effectiveSurveyId = options.surveyId || campaign.surveyId?.toString();
@@ -313,18 +297,30 @@ Return JSON matching this schema:
                 $or: [
                     { campaignId: new mongoose.Types.ObjectId(campaignId) },
                     { campaignId: campaignId },
-                    { name: { $regex: campaign.name, $options: "i" } },
+                    { name: { $regex: escapeRegex(campaign.name), $options: "i" } },
                 ],
             }).sort({ createdAt: -1 });
         }
 
+        // Never borrow an unrelated survey: the lead would be asked about the wrong product
         if (!surveyDoc) {
-            surveyDoc = await SurveyModel.findOne().sort({ createdAt: -1 });
+            throw new Error(`Campaign "${campaign.name}" has no survey linked. Create or attach a survey before calling.`);
+        }
+        effectiveSurveyId = surveyDoc._id.toString();
+
+        // Get or create conversation record
+        if (!conversationId || !mongoose.Types.ObjectId.isValid(conversationId)) {
+            const conv = await this.chatRepository.createConversation({
+                leadId: new mongoose.Types.ObjectId(leadId),
+                campaignId: new mongoose.Types.ObjectId(campaignId),
+                productId: campaign.productId,
+                channel: "VOICE",
+                title: `AI Voice Call with ${lead.name || lead.firstName || "Lead"} (${campaign.name})`,
+                status: "ACTIVE",
+            });
+            conversationId = (conv as any)._id.toString();
         }
 
-        if (surveyDoc) {
-            effectiveSurveyId = surveyDoc._id.toString();
-        }
 
         let surveyQuestionsList: any[] = [];
         let currentQuestion: any = null;
@@ -372,12 +368,18 @@ Return JSON matching this schema:
         let sourcesGrounded: any[] = [];
         let toolsUsed: string[] = [];
 
-        const customerText = (options.customerReply || "").trim();
+        // Handlers match English keywords, so common Hindi replies are mapped first.
+        // The chat log below still stores exactly what the customer said.
+        const customerText = normalizeHindiReply(options.customerReply || "");
+        let earlyExitStatus: CampaignLeadStatus | undefined;
         const lowerReply = customerText.toLowerCase();
 
         // 3A. Universal Conversational Intent Interception:
         // Detect "talk later", "call me later", "busy", "not interested", "repeat", etc.
-        if (customerText) {
+        if (customerText && isCompleted) {
+            speechText = "We have already completed this survey. Thank you again for your time. Goodbye!";
+            currentQuestion = null;
+        } else if (customerText) {
             const isRescheduleOrBusy =
                 /\b(talk later|call (?:me )?later|call (?:me )?back later|call (?:me )?afterwards|call (?:me )?some other time|not a good time|busy right now|am busy|i'm busy|in a meeting|driving|can't talk|cant talk|cannot talk|not free|not now|ping me later|reach out later|speak later|later please|call tomorrow|call after sometime|busy at work|occupied|leave me alone|talk to you later|connect later)\b/i.test(lowerReply) ||
                 /^(later|busy|busy now|call later|talk later|not now|afterwards|busy right now)$/i.test(lowerReply);
@@ -394,6 +396,7 @@ Return JSON matching this schema:
                 /\b(who are you|who is (?:this|calling)|which company|what company|where are you calling from|why are you calling)\b/i.test(lowerReply);
 
             if (isRescheduleOrBusy) {
+                earlyExitStatus = CampaignLeadStatus.CONTACTED;
                 if (surveySessionId) {
                     try {
                         await this.surveyExecutionService.abandonSurvey(surveySessionId, "Customer busy / requested callback");
@@ -403,6 +406,7 @@ Return JSON matching this schema:
                 currentQuestion = null;
                 isCompleted = true;
             } else if (isRefusalOrOptOut) {
+                earlyExitStatus = CampaignLeadStatus.SKIPPED;
                 if (surveySessionId) {
                     try {
                         await this.surveyExecutionService.abandonSurvey(surveySessionId, "Customer opted out / not interested");
@@ -446,7 +450,7 @@ Return JSON matching this schema:
                     campaign,
                     surveySessionId,
                     currentQuestion,
-                    customerReply: options.customerReply,
+                    customerReply: customerText || undefined,
                     conversationId,
                     surveyQuestionsList,
                 });
@@ -467,7 +471,7 @@ Return JSON matching this schema:
                     campaign,
                     surveySessionId,
                     currentQuestion,
-                    customerReply: options.customerReply,
+                    customerReply: customerText || undefined,
                     conversationId,
                     surveyQuestionsList,
                 });
@@ -488,7 +492,7 @@ Return JSON matching this schema:
                     campaign,
                     surveySessionId,
                     currentQuestion,
-                    customerReply: options.customerReply,
+                    customerReply: customerText || undefined,
                     conversationId,
                     surveyQuestionsList,
                 });
@@ -509,7 +513,7 @@ Return JSON matching this schema:
                     campaign,
                     surveySessionId,
                     currentQuestion,
-                    customerReply: options.customerReply,
+                    customerReply: customerText || undefined,
                     conversationId,
                     surveyQuestionsList,
                     surveyDoc,
@@ -557,10 +561,12 @@ Return JSON matching this schema:
         }
 
         // 5. Update lead campaign status
-        const leadStatus = isCompleted ? CampaignLeadStatus.COMPLETED : CampaignLeadStatus.CONTACTED;
+        // Busy or opted-out leads ended the call but did not complete the survey
+        const leadStatus = earlyExitStatus
+            ?? (isCompleted ? CampaignLeadStatus.COMPLETED : CampaignLeadStatus.CONTACTED);
         await CampaignLeadModel.findOneAndUpdate(
             { campaignId: new mongoose.Types.ObjectId(campaignId), leadId: new mongoose.Types.ObjectId(leadId) },
-            { status: leadStatus, lastAttemptAt: new Date() },
+            { status: leadStatus, lastContactedAt: new Date() },
             { upsert: true }
         );
 
@@ -1495,7 +1501,15 @@ Return ONLY JSON.`;
                 };
             }
 
-            // Default to Yes and proceed
+            // Unclear reply: ask again rather than recording a "yes" nobody gave
+            if (classification?.intent !== "YES" && classification?.intent !== "TIDE") {
+                return {
+                    speechText: `${CLARIFY_PREFIX} Did you buy or try any detergent powder at your doorstep in the last month? Please say Yes or No.`,
+                    currentQuestion,
+                    isCompleted: false,
+                };
+            }
+
             const q2 = surveyQuestionsList.find(q => q.order === 2);
             if (surveySessionId) {
                 await this.surveyExecutionService.submitAnswer(surveySessionId, {
@@ -1805,11 +1819,25 @@ Return ONLY JSON.`;
         // Active survey turn: submit answer to current question
         if (surveySessionId && currentQuestion) {
             try {
+                const history = conversationId ? await this.chatRepository.getRecentMessages(conversationId, 6) : [];
+                const lastAssistantMsg = [...history].reverse().find(m => (m.role as string) === "ASSISTANT")?.content || "";
+
                 const submitResult = await this.surveyExecutionService.submitNaturalLanguageAnswer(
                     surveySessionId,
                     currentQuestion.questionId,
-                    customerText
+                    customerText,
+                    // Ask for clarification once, then accept whatever was said
+                    { clarifyUnclear: !lastAssistantMsg.startsWith(CLARIFY_PREFIX) }
                 );
+
+                if (submitResult.clarificationPrompt) {
+                    return {
+                        // Drop the model's own apology so it is not said twice
+                        speechText: `${CLARIFY_PREFIX} ${submitResult.clarificationPrompt.replace(/^[^.!?]*\bsorry\b[^.!?]*[.!?]\s*/i, "") || currentQuestion.text}`,
+                        currentQuestion,
+                        isCompleted: false,
+                    };
+                }
 
                 if (submitResult.completed || !submitResult.nextQuestion) {
                     return {

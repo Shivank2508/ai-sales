@@ -1,3 +1,5 @@
+import { decodeAudioChunk } from "./realtimeVoice"
+
 export class RealtimeAudioPlayer {
     private audioContext?: AudioContext
 
@@ -18,17 +20,16 @@ export class RealtimeAudioPlayer {
         this.nextStartTime = this.audioContext.currentTime
     }
 
-    async playChunk(audioBase64: string): Promise<void> {
+    async playChunk(audioBase64: string, mimeType?: string): Promise<void> {
         if (!audioBase64) {
             return
         }
 
-        if (this.stopped) {
+        if (this.stopped || !this.audioContext) {
             return
         }
 
-        const audioBytes = this.base64ToUint8Array(audioBase64)
-        const audioBuffer = await this.decodeAudio(audioBytes)
+        const audioBuffer = await decodeAudioChunk(this.audioContext, audioBase64, mimeType)
 
         if (this.stopped || !this.audioContext) {
             return
@@ -89,24 +90,5 @@ export class RealtimeAudioPlayer {
             this.audioContext = undefined
 
         }
-    }
-    private base64ToUint8Array(base64: string): Uint8Array {
-        const binary = window.atob(base64)
-        const bytes = new Uint8Array(binary.length)
-        for (let i = 0; i < binary.length; i++) {
-            bytes[i] = binary.charCodeAt(i)
-        }
-        return bytes
-    }
-
-    private decodeAudio(bytes: Uint8Array): Promise<AudioBuffer> {
-        if (!this.audioContext) {
-            throw Error("Audio context is not initialized ")
-        }
-
-        const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-
-        return this.audioContext.decodeAudioData(buffer)
-
     }
 }

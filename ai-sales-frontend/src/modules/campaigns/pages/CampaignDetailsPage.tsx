@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import {
   useCampaign,
@@ -10,8 +10,9 @@ import {
   useAddLeadsToCampaign,
   useCallLeadWithAI,
   useCallLeadWithTwilio,
-  useTwilioStatus,
+  useExotelStatus,
 } from "../hooks/useCampaigns";
+import { RealtimeVoiceClient, AudioStreamPlayer } from "../../../voice/realtimeVoice";
 import { useLeads, useImportLeads } from "../../leads/hooks/useLeads";
 import { useSurveyByCampaign } from "../../surveys/hooks/useSurveys";
 import { useSurveyResponses } from "../../responses/hooks/useResponses";
@@ -99,7 +100,7 @@ export const CampaignDetailsPage: React.FC = () => {
   const callLeadMutation = useCallLeadWithAI();
   const importLeadsMutation = useImportLeads();
   const callTwilioMutation = useCallLeadWithTwilio();
-  const { data: twilioStatus } = useTwilioStatus();
+  const { data: phoneStatus } = useExotelStatus();
 
   // Twilio Call Status Notice
   const [twilioNotice, setTwilioNotice] = useState<{ type: "success" | "warning" | "danger" | "info"; message: string } | null>(null);
@@ -139,7 +140,20 @@ export const CampaignDetailsPage: React.FC = () => {
   >([]);
   const [leadReplyInput, setLeadReplyInput] = useState("");
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
+  const [isAIThinking, setIsAIThinking] = useState(false);
+  const [isStreamingMode, setIsStreamingMode] = useState(true);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const realtimeClientRef = useRef<RealtimeVoiceClient | null>(null);
+  const streamPlayerRef = useRef<AudioStreamPlayer>(new AudioStreamPlayer());
+  const callTokenRef = useRef(0); // Changes on every start/end to discard stale async work
+
+  useEffect(() => {
+    return () => {
+      callTokenRef.current++;
+      realtimeClientRef.current?.disconnect();
+      streamPlayerRef.current.close();
+    };
+  }, []);
 
   if (isLoading) return <LoadingSpinner message="Loading campaign details..." />;
   if (isError || !campaign) {
@@ -302,16 +316,103 @@ export const CampaignDetailsPage: React.FC = () => {
     document.body.removeChild(link);
   };
 
+  const handleEndVoiceCall = () => {
+    callTokenRef.current++;
+    stopAudio();
+    streamPlayerRef.current.close();
+    realtimeClientRef.current?.disconnect();
+    realtimeClientRef.current = null;
+    setIsAIThinking(false);
+    setActiveCallLead(null);
+    setCallSession(null);
+    refetchCampaignLeads();
+  };
+
   const handleInitiateVoiceCall = async (lead: any) => {
+    const callToken = ++callTokenRef.current;
     setActiveCallLead(lead);
+    setCallSession({ status: "CONNECTING" });
     setCallMessages([]);
     setLeadReplyInput("");
+    setIsAIThinking(true);
+    stopAudio();
+
+    // 1. Try Streaming Mode via WebSocket (Sarvam TTS Stream)
+    if (isStreamingMode) {
+      try {
+        const player = new AudioStreamPlayer();
+        player.unlock();
+        streamPlayerRef.current = player;
+        player.setOnPlayEnd(() => setIsPlayingAudio(false));
+
+        const client = new RealtimeVoiceClient({
+          onReady: (conversationId, details) => {
+            setCallSession({
+              conversationId,
+              surveySessionId: details?.surveySessionId,
+              status: "ACTIVE",
+            });
+          },
+          onThinking: () => {
+            setIsAIThinking(true);
+          },
+          onAnswer: (text) => {
+            setIsAIThinking(false);
+            setCallMessages((prev) => [
+              ...prev,
+              {
+                sender: "ai",
+                text,
+                timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+              },
+            ]);
+          },
+          onAudio: (audioBase64, mimeType) => {
+            setIsPlayingAudio(true);
+            streamPlayerRef.current.enqueueChunk(audioBase64, mimeType);
+          },
+          onDone: () => {
+            setIsAIThinking(false);
+            player.markEnd();
+          },
+          onClose: () => {
+            // Later replies continue the same session over HTTP
+            realtimeClientRef.current = null;
+            setIsAIThinking(false);
+            player.markEnd();
+          },
+          onError: (errMsg) => {
+            setIsAIThinking(false);
+            alert("Voice call problem: " + errMsg);
+          },
+        });
+
+        realtimeClientRef.current = client;
+
+        await client.connect({
+          campaignId: campaign._id,
+          leadId: lead._id,
+          surveyId: campaign.surveyId,
+          languageCode: (campaign as any).language || "en-IN",
+        });
+
+        return;
+      } catch (wsErr: any) {
+        if (callTokenRef.current !== callToken) return; // Ended while connecting
+        console.warn("[Voice Call] WebSocket streaming fallback to HTTP:", wsErr);
+        realtimeClientRef.current = null;
+      }
+    }
+
+    // 2. Standard HTTP Turn Fallback
     try {
       const callRes = await callLeadMutation.mutateAsync({
         campaignId: campaign._id,
         leadId: lead._id,
       });
+      if (callTokenRef.current !== callToken) return;
       setCallSession(callRes);
+      setIsAIThinking(false);
 
       if (callRes?.openingSpeech) {
         setCallMessages([
@@ -328,6 +429,8 @@ export const CampaignDetailsPage: React.FC = () => {
         playAudio(callRes.audioBase64);
       }
     } catch (err: any) {
+      if (callTokenRef.current !== callToken) return;
+      handleEndVoiceCall();
       alert("Failed to initiate voice call: " + err.message);
     }
   };
@@ -343,20 +446,20 @@ export const CampaignDetailsPage: React.FC = () => {
       });
       setTwilioNotice({
         type: res.simulated ? "info" : "success",
-        message: res.message || `Twilio call initiated to ${lead.phone || "lead"}!`,
+        message: res.message || `Phone call initiated to ${lead.phone || "lead"}!`,
       });
       refetchCampaignLeads();
     } catch (err: any) {
       setTwilioNotice({
         type: "danger",
-        message: err.message || "Failed to initiate Twilio call",
+        message: err.message || "Failed to initiate phone call",
       });
     }
   };
 
   const handleSendLeadReply = async (replyText?: string) => {
     const textToSend = replyText || leadReplyInput;
-    if (!textToSend.trim() || !activeCallLead || !callSession) return;
+    if (!textToSend.trim() || !activeCallLead) return;
 
     const userMsg = {
       sender: "lead" as const,
@@ -365,8 +468,18 @@ export const CampaignDetailsPage: React.FC = () => {
     };
     setCallMessages((prev) => [...prev, userMsg]);
     setLeadReplyInput("");
+    stopAudio();
 
+    // If streaming WebSocket client is active, send turn directly over WebSocket
+    if (realtimeClientRef.current) {
+      setIsAIThinking(true);
+      realtimeClientRef.current.sendUserMessage(textToSend.trim());
+      return;
+    }
+
+    if (!callSession) return;
     try {
+      setIsAIThinking(true);
       const callRes = await callLeadMutation.mutateAsync({
         campaignId: campaign._id,
         leadId: activeCallLead._id,
@@ -374,6 +487,7 @@ export const CampaignDetailsPage: React.FC = () => {
         conversationId: callSession.conversationId,
         surveySessionId: callSession.surveySessionId,
       });
+      setIsAIThinking(false);
 
       if (callRes?.openingSpeech) {
         const aiMsg = {
@@ -389,15 +503,14 @@ export const CampaignDetailsPage: React.FC = () => {
         playAudio(callRes.audioBase64);
       }
     } catch (err: any) {
+      setIsAIThinking(false);
       alert("Failed to process conversation response: " + err.message);
     }
   };
 
   const playAudio = (base64: string) => {
     try {
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
+      stopAudio();
       const audio = new Audio(`data:audio/wav;base64,${base64}`);
       audioRef.current = audio;
       setIsPlayingAudio(true);
@@ -410,10 +523,15 @@ export const CampaignDetailsPage: React.FC = () => {
   };
 
   const stopAudio = () => {
+    try {
+      streamPlayerRef.current?.stop();
+    } catch {}
     if (audioRef.current) {
-      audioRef.current.pause();
-      setIsPlayingAudio(false);
+      try {
+        audioRef.current.pause();
+      } catch {}
     }
+    setIsPlayingAudio(false);
   };
 
   const questionCount = survey?.questions?.length || 0;
@@ -632,9 +750,9 @@ export const CampaignDetailsPage: React.FC = () => {
           {/* Twilio Telephony Integration Banner */}
           <div className="p-3 bg-light border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2">
             <div className="d-flex align-items-center gap-2">
-              <span className={`badge ${twilioStatus?.configured ? "bg-success text-white" : "bg-primary-subtle text-primary border border-primary-subtle"}`}>
+              <span className={`badge ${phoneStatus?.configured ? "bg-success text-white" : "bg-primary-subtle text-primary border border-primary-subtle"}`}>
                 <Radio size={12} className="me-1" />
-                {twilioStatus?.configured ? `Twilio Connected (${twilioStatus.phoneNumber || "Active"})` : "Twilio Telephony (https://ai-sales-yjn1.onrender.com)"}
+                {phoneStatus?.configured ? `Exotel Configured (${phoneStatus.callerId || "Active"})` : "Phone provider not configured"}
               </span>
               <span className="text-muted small">
                 Outbound voice calls dial prospects on their real phone numbers and conduct interactive AI surveys.
@@ -678,7 +796,7 @@ export const CampaignDetailsPage: React.FC = () => {
                           </span>
                         </td>
                         <td className="small text-muted">
-                          {l.lastAttemptAt ? new Date(l.lastAttemptAt).toLocaleTimeString() : "Not attempted"}
+                          {l.lastContactedAt ? new Date(l.lastContactedAt).toLocaleString() : "Not attempted"}
                         </td>
                         <td className="text-end">
                           <div className="d-flex justify-content-end gap-1">
@@ -695,10 +813,10 @@ export const CampaignDetailsPage: React.FC = () => {
                               className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1 shadow-sm px-2"
                               onClick={() => handleInitiateTwilioCall(leadObj)}
                               disabled={callTwilioMutation.isPending}
-                              title="Trigger real Twilio phone call to prospect"
+                              title="Dial the lead's real phone number"
                             >
                               <PhoneForwarded size={13} />
-                              <span>Twilio Call</span>
+                              <span>Phone Call</span>
                             </button>
                           </div>
                         </td>
@@ -1454,16 +1572,28 @@ export const CampaignDetailsPage: React.FC = () => {
                     <div className="text-white-50" style={{ fontSize: "11px" }}>
                       Calling {activeCallLead.firstName ? `${activeCallLead.firstName} ${activeCallLead.lastName || ""}` : activeCallLead.name || "Prospect"} • Grounded in Knowledge Base
                     </div>
+                    <div className="d-flex align-items-center gap-2 mt-1">
+                      <span className="badge bg-success bg-opacity-25 text-success border border-success border-opacity-50 d-inline-flex align-items-center gap-1" style={{ fontSize: "10px" }}>
+                        <span className="spinner-grow spinner-grow-sm" style={{ width: "7px", height: "7px" }} />
+                        ⚡ Streaming Voice (Sarvam TTS Stream)
+                      </span>
+                      {isPlayingAudio && (
+                        <span className="badge bg-info bg-opacity-25 text-info border border-info border-opacity-50" style={{ fontSize: "10px" }}>
+                          🔊 Streaming Audio Live...
+                        </span>
+                      )}
+                      {isAIThinking && (
+                        <span className="badge bg-warning bg-opacity-25 text-warning border border-warning border-opacity-50" style={{ fontSize: "10px" }}>
+                          💭 Thinking...
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <button
                   type="button"
                   className="btn-close btn-close-white"
-                  onClick={() => {
-                    stopAudio();
-                    setActiveCallLead(null);
-                    setCallSession(null);
-                  }}
+                  onClick={handleEndVoiceCall}
                 />
               </div>
 
@@ -1485,7 +1615,7 @@ export const CampaignDetailsPage: React.FC = () => {
                     {isPlayingAudio ? (
                       <button className="btn btn-warning btn-sm d-flex align-items-center gap-1 py-1" onClick={stopAudio}>
                         <VolumeX size={14} />
-                        <span style={{ fontSize: "12px" }}>Mute Audio</span>
+                        <span style={{ fontSize: "12px" }}>Stop Audio</span>
                       </button>
                     ) : (
                       callSession.audioBase64 && (
@@ -1504,7 +1634,7 @@ export const CampaignDetailsPage: React.FC = () => {
                 {/* Conversation History */}
                 <div className="d-flex flex-column gap-3 p-3 bg-dark bg-opacity-75 rounded-3 border border-secondary border-opacity-25" style={{ minHeight: "220px" }}>
                   {callMessages.length === 0 && (
-                    <div className="text-center text-white-50 small my-auto">Connecting voice channel...</div>
+                    <div className="text-center text-white-50 small my-auto">Connecting voice channel & streaming opening speech...</div>
                   )}
 
                   {callMessages.map((msg, idx) => (
@@ -1541,20 +1671,31 @@ export const CampaignDetailsPage: React.FC = () => {
                       )}
                     </div>
                   ))}
+
+                  {isAIThinking && (
+                    <div className="d-flex align-items-center gap-2 text-warning small p-2 bg-dark bg-opacity-50 rounded-2 border border-warning border-opacity-25" style={{ maxWidth: "250px" }}>
+                      <span className="spinner-border spinner-border-sm" role="status" />
+                      <span>AI generating & streaming response...</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Quick Simulation Chips */}
                 <div>
                   <div className="text-white-50 small mb-1" style={{ fontSize: "11px" }}>
-                    Quick Responses (Test off-survey Knowledge Base Q&A or survey answers):
+                    Quick Answers (Test Tide / Mach3 Survey or off-survey Q&A):
                   </div>
                   <div className="d-flex flex-wrap gap-1">
                     {[
+                      "Yes, I bought Tide powder in the bright orange pack",
+                      "Used Surf Excel before getting Tide",
+                      "Yes, I plan to buy Tide again",
+                      "No, it's not affordable for regular use",
+                      "Yes, remember purchasing razor in last month",
+                      "Gillette Mach3 with grey handle",
+                      "Used Gillette Guard previously",
                       "What is your pricing and subscription tier?",
                       "Do you integrate with Salesforce and HubSpot?",
-                      "We have 15 SDRs and spend $3,000/month",
-                      "How do you prevent voice AI hallucinations?",
-                      "Yes, schedule a 15-minute demo with our VP of Sales",
                     ].map((chipText, i) => (
                       <button
                         key={i}
@@ -1562,7 +1703,7 @@ export const CampaignDetailsPage: React.FC = () => {
                         className="btn btn-sm btn-outline-light text-start py-0 px-2"
                         style={{ fontSize: "11px", borderRadius: "12px", opacity: 0.85 }}
                         onClick={() => handleSendLeadReply(chipText)}
-                        disabled={callLeadMutation.isPending}
+                        disabled={isAIThinking || callLeadMutation.isPending}
                       >
                         💬 {chipText}
                       </button>
@@ -1611,11 +1752,7 @@ export const CampaignDetailsPage: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-danger btn-sm d-flex align-items-center gap-1 px-3 shadow"
-                  onClick={() => {
-                    stopAudio();
-                    setActiveCallLead(null);
-                    setCallSession(null);
-                  }}
+                  onClick={handleEndVoiceCall}
                 >
                   <PhoneOff size={14} />
                   <span>End Call</span>

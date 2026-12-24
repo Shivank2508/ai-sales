@@ -68,10 +68,10 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
             { role: "assistant", text, time: new Date().toLocaleTimeString() },
           ]);
         },
-        onAudio: async (audioBase64) => {
+        onAudio: async (audioBase64, mimeType) => {
           setAiState("speaking");
           if (audioPlayerRef.current) {
-            await audioPlayerRef.current.playChunk(audioBase64);
+            await audioPlayerRef.current.playChunk(audioBase64, mimeType);
           }
         },
         onDone: () => {
@@ -79,16 +79,23 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         },
         onError: (err) => {
           setErrorMessage(err);
-          setAiState("idle");
+          setAiState("listening");
+        },
+        onClose: () => {
+          handleStopVoice();
+          setErrorMessage("The voice connection dropped. Please start the call again.");
         },
       });
 
+      voiceClientRef.current = client;
       await client.connect(productId, conversationId, "en-IN");
       await client.startMicrophone();
-      voiceClientRef.current = client;
       setIsTalking(true);
     } catch (err: any) {
       console.error(err);
+      voiceClientRef.current?.disconnect();
+      voiceClientRef.current = null;
+      setIsConnected(false);
       setErrorMessage(err.message || "Failed to start microphone or connect to voice server.");
       setIsTalking(false);
       setAiState("idle");

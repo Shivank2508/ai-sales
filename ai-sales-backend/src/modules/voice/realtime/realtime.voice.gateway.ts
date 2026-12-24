@@ -14,505 +14,360 @@ import {
 
 import {
     SarvamTTSStreamService,
+    toSarvamLanguage,
 } from "./sarvam-tts-stream.service";
 
 import {
     SarvamSTTStreamService,
 } from "./sarvam-stt-stream.service";
 
+import {
+    AICampaignService,
+} from "../../campaign/services/AICampaignService";
 
 interface VoiceConnectionState {
-    productId: string;
+    productId?: string;
+    campaignId?: string;
+    leadId?: string;
+    surveyId?: string;
+    surveySessionId?: string;
     conversationId?: string;
     languageCode: string;
     transcript: string;
+    processing?: boolean;
     stt?: SarvamSTTStreamService;
     tts?: SarvamTTSStreamService;
 }
 
-
 export class RealtimeVoiceGateway {
-
-    private readonly voiceService =
-        new RealtimeVoiceService();
-
-    private readonly connections =
-        new Map<WebSocket, VoiceConnectionState>();
-
+    private readonly voiceService = new RealtimeVoiceService();
+    private readonly aiCampaignService = new AICampaignService();
+    private readonly connections = new Map<WebSocket, VoiceConnectionState>();
 
     register(wss: WebSocketServer) {
+        wss.on("connection", (socket) => {
+            console.log("Realtime voice client connected");
 
-        wss.on(
-            "connection",
-            (socket) => {
-                console.log(
-                    "Realtime voice client connected"
-                );
-                socket.on(
-                    "message",
-                    async (raw) => {
-                        try {
-                            const message =
-                                JSON.parse(
-                                    raw.toString()
-                                ) as RealtimeClientMessage;
+            socket.on("message", async (raw) => {
+                try {
+                    const message = JSON.parse(raw.toString()) as RealtimeClientMessage;
+                    await this.handleMessage(socket, message);
+                } catch (error) {
+                    console.error("Realtime voice error:", error);
+                    this.send(socket, {
+                        type: "error",
+                        message: error instanceof Error ? error.message : "Realtime voice error",
+                    });
+                }
+            });
 
-                            await this.handleMessage(
-                                socket,
-                                message
-                            );
-                        } catch (error) {
-                            console.error(
-                                "Realtime voice error:",
-                                error
-                            );
+            socket.on("close", () => {
+                console.log("Realtime voice client disconnected");
+                const state = this.connections.get(socket);
+                state?.stt?.close();
+                state?.tts?.close();
+                this.connections.delete(socket);
+            });
 
-                            this.send(
-                                socket,
-                                {
-                                    type: "error",
-                                    message:
-                                        error instanceof Error
-                                            ? error.message
-                                            : "Realtime voice error",
-                                }
-                            );
-                        }
-                    }
-                );
-
-
-                socket.on(
-                    "close",
-                    () => {
-
-                        console.log(
-                            "Realtime voice client disconnected"
-                        );
-
-                        const state =
-                            this.connections.get(
-                                socket
-                            );
-
-                        /*
-                         * Close STT and TTS WebSockets
-                         */
-                        state?.stt?.close();
-                        state?.tts?.close();
-
-                        /*
-                         * Remove connection state
-                         */
-                        this.connections.delete(
-                            socket
-                        );
-                    }
-                );
-
-
-                socket.on(
-                    "error",
-                    (error) => {
-
-                        console.error(
-                            "Realtime voice socket error:",
-                            error
-                        );
-                    }
-                );
-            }
-        );
+            socket.on("error", (error) => {
+                console.error("Realtime voice socket error:", error);
+            });
+        });
     }
 
-
-    private async handleMessage(
-        socket: WebSocket,
-        message: RealtimeClientMessage
-    ) {
-
+    private async handleMessage(socket: WebSocket, message: RealtimeClientMessage) {
         switch (message.type) {
-
-
             /*
-             * START VOICE SESSION
+             * START VOICE SESSION (Survey Call or Generic Agent Q&A)
              */
             case "start": {
+                const languageCode = toSarvamLanguage(message.languageCode);
 
+                // Close any existing STT / TTS sessions on this socket
+                const existingState = this.connections.get(socket);
+                existingState?.stt?.close();
+                existingState?.tts?.close();
+
+                // 1. Initialize Sarvam STT stream
                 const stt = new SarvamSTTStreamService({
-                    languageCode: message.languageCode ?? "hi-IN",
+                    languageCode,
                     onTranscript: (transcript, isFinal) => {
-                        const state = this.connections.get(socket)
-
-                        if (!state) {
-                            return
-                        }
+                        const state = this.connections.get(socket);
+                        if (!state) return;
 
                         if (isFinal) {
-                            state.transcript += " " + transcript
+                            state.transcript += " " + transcript;
                         }
 
                         this.send(socket, {
                             type: "transcript",
                             text: transcript,
-                            final: isFinal
-                        })
+                            final: isFinal,
+                        });
                     },
-
                     onSpeechStart: () => {
-                        console.log(
-                            "User started speaking"
-                        );
+                        console.log("User started speaking");
                     },
                     onSpeechEnd: async () => {
-
-                        console.log(
-                            "User stopped speaking"
-                        );
-
-                        await this.processTurn(
-                            socket
-                        );
+                        console.log("User stopped speaking, processing turn...");
+                        await this.processTurn(socket);
                     },
-
                     onError: (error) => {
-                        this.send(
-                            socket,
-                            {
-                                type: "error",
-                                message:
-                                    error.message,
-                            }
-                        );
+                        console.warn("Sarvam STT notice:", error.message);
                     },
-                })
-                /*
-                 * If an existing session exists,
-                 * close its STT & TTS connections first.
-                 */
-                const existingState =
-                    this.connections.get(
-                        socket
-                    );
-
-                existingState?.stt?.close();
-                existingState?.tts?.close();
-
-
-                const languageCode =
-                    message.languageCode ??
-                    "hi-IN";
-
-
-                const tts =
-                    new SarvamTTSStreamService({
-
-                        languageCode,
-
-                        speaker: "shubh",
-
-
-                        /*
-                         * TTS audio chunk
-                         */
-                        onAudio: (
-                            audio,
-                            mimeType
-                        ) => {
-
-                            this.send(
-                                socket,
-                                {
-                                    type: "audio",
-                                    audio,
-                                    mimeType,
-                                }
-                            );
-                        },
-
-
-                        /*
-                         * TTS completed
-                         */
-                        onComplete: () => {
-
-                            this.send(
-                                socket,
-                                {
-                                    type: "done",
-                                }
-                            );
-                        },
-
-
-                        /*
-                         * TTS error
-                         */
-                        onError: (error) => {
-
-                            this.send(
-                                socket,
-                                {
-                                    type: "error",
-                                    message:
-                                        error.message,
-                                }
-                            );
-                        },
-                    });
-
-
-                /*
-                 * Store connection state
-                 */
-                this.connections.set(
-                    socket,
-                    {
-                        productId:
-                            message.productId,
-
-                        conversationId:
-                            message.conversationId,
-
-                        languageCode,
-
-                        transcript: "",
-                        stt,
-
-                        tts,
-                    }
-                );
-
-
-                /*
-                 * Connect STT and TTS WebSockets
-                 */
-                try {
-                    await Promise.allSettled([
-                        stt.connect().catch((err) => {
-                            console.error("Sarvam STT connection warning:", err.message);
-                        }),
-                        tts.connect().catch((err) => {
-                            console.error("Sarvam TTS connection warning:", err.message);
-                        }),
-                    ]);
-                } catch (err: any) {
-                    console.error("Voice streaming initialization error:", err);
-                }
-
-                this.send(socket, {
-                    type: "ready",
-                    conversationId: message.conversationId || "",
                 });
 
+                // 2. Initialize Sarvam TTS stream
+                const tts = new SarvamTTSStreamService({
+                    languageCode,
+                    speaker: "ritu",
+                    onAudio: (audio, mimeType) => {
+                        this.send(socket, {
+                            type: "audio",
+                            audio,
+                            mimeType,
+                        });
+                    },
+                    onComplete: () => {
+                        this.send(socket, {
+                            type: "done",
+                        });
+                    },
+                    onError: (error) => {
+                        // The turn still ends with "done"; the client voices the text itself
+                        console.warn("Sarvam TTS stream notice:", error.message);
+                    },
+                });
+
+                // 3. Store connection state
+                const state: VoiceConnectionState = {
+                    productId: message.productId,
+                    campaignId: message.campaignId,
+                    leadId: message.leadId,
+                    surveyId: message.surveyId,
+                    surveySessionId: message.surveySessionId,
+                    conversationId: message.conversationId,
+                    languageCode,
+                    transcript: "",
+                    stt,
+                    tts,
+                };
+                this.connections.set(socket, state);
+
+                // 4. Campaign survey call: greet the lead and ask the first question
+                if (message.campaignId && message.leadId) {
+                    // The browser transcribes survey replies, so only speech output is
+                    // needed. It warms up in parallel and never blocks the greeting.
+                    const ttsReady = tts.connect().catch((err) => {
+                        console.warn("Sarvam TTS connection warning:", err.message);
+                    });
+
+                    await this.runSurveyTurn(socket, state, undefined, ttsReady);
+                } else {
+                    // Generic voice agent needs live transcription before it is ready
+                    tts.connect().catch((err) => {
+                        console.warn("Sarvam TTS connection warning:", err.message);
+                    });
+                    await stt.connect();
+                    this.send(socket, {
+                        type: "ready",
+                        conversationId: message.conversationId || "",
+                    });
+                }
                 break;
             }
-
 
             /*
-             * AUDIO FROM CLIENT
+             * USER TEXT MESSAGE (From typed reply or quick response chip in UI)
              */
-            case "audio": {
-
-                const state =
-                    this.connections.get(
-                        socket
-                    );
-
-                if (!state) {
-
-                    throw new Error(
-                        "Voice session has not started"
-                    );
+            case "user_message": {
+                if (message.text && message.text.trim()) {
+                    await this.processTurn(socket, message.text.trim());
                 }
-                state.stt?.sendAudio(
-                    message.audio
-                );
-
-                /*
-                 * TODO:
-                 *
-                 * Forward audio to Sarvam STT
-                 * WebSocket here.
-                 *
-                 * Example:
-                 *
-                 * state.stt?.sendAudio(
-                 *     message.audio
-                 * );
-                 */
-
-
                 break;
             }
 
+            /*
+             * AUDIO FROM CLIENT (Microphone PCM stream)
+             */
+            case "audio": {
+                const state = this.connections.get(socket);
+                if (!state) {
+                    throw new Error("Voice session has not started");
+                }
+                state.stt?.sendAudio(message.audio);
+                break;
+            }
 
             /*
              * STOP CURRENT USER TURN
              */
             case "stop": {
-
-                await this.processTurn(
-                    socket
-                );
-
+                await this.processTurn(socket);
                 break;
             }
-
 
             /*
              * INTERRUPT TTS
              */
             case "interrupt": {
-
-                const state =
-                    this.connections.get(
-                        socket
-                    );
-
-                if (!state) {
-                    return;
-                }
-
-
-                /*
-                 * Stop current TTS stream.
-                 *
-                 * If your TTS service later has
-                 * an explicit interrupt/clear method,
-                 * use that instead.
-                 */
+                const state = this.connections.get(socket);
+                if (!state) return;
                 state.tts?.close();
-
                 break;
             }
 
-
             default: {
-
-                throw new Error(
-                    "Unknown realtime voice message type"
-                );
+                throw new Error("Unknown realtime voice message type");
             }
         }
     }
 
-
-    private async processTurn(
-        socket: WebSocket
-    ) {
-
-        const state =
-            this.connections.get(
-                socket
-            );
-
-
+    private async processTurn(socket: WebSocket, customUserText?: string) {
+        const state = this.connections.get(socket);
         if (!state) {
-
-            throw new Error(
-                "Voice session has not started"
-            );
+            throw new Error("Voice session has not started");
         }
 
-
-        /*
-         * Don't process empty transcript
-         */
-        if (!state.transcript.trim()) {
+        // One turn at a time, otherwise two answers are recorded for one question
+        if (state.processing) {
             return;
         }
 
+        const userText = (customUserText || state.transcript || "").trim();
+        if (!userText) {
+            return;
+        }
 
-        /*
-         * Tell client that AI is thinking
-         */
-        this.send(
-            socket,
-            {
-                type: "thinking",
+        // The user spoke over the AI: drop the rest of the previous utterance
+        if (state.tts?.isSpeaking) {
+            state.tts.close();
+        }
+
+        // Notify client AI is thinking
+        this.send(socket, {
+            type: "thinking",
+        });
+
+        // Clear transcript for this turn
+        state.transcript = "";
+
+        // Check if this is a Campaign Survey Call
+        if (state.campaignId && state.leadId) {
+            await this.runSurveyTurn(socket, state, userText);
+        } else if (state.productId) {
+            // Generic product agent
+            state.processing = true;
+            try {
+                const response = await this.voiceService.generateAnswer(
+                    state.productId,
+                    userText,
+                    state.conversationId
+                );
+
+                state.conversationId = response.conversationId;
+
+                this.send(socket, {
+                    type: "answer",
+                    text: response.answer,
+                });
+
+                if (state.tts && response.answer) {
+                    await state.tts.sendTextAndFlush(response.answer);
+                } else {
+                    this.send(socket, {
+                        type: "done",
+                    });
+                }
+            } catch (err: any) {
+                console.error("[RealtimeVoiceGateway] Product Q&A error:", err.message);
+                this.send(socket, {
+                    type: "error",
+                    message: err.message || "Failed to generate answer",
+                });
+            } finally {
+                state.processing = false;
             }
-        );
+        }
+    }
 
-
-        /*
-         * Generate AI response
-         */
-        const response =
-            await this.voiceService.generateAnswer(
-                state.productId,
-                state.transcript,
-                state.conversationId
-            );
-
-
-        /*
-         * Save conversation ID
-         */
-        state.conversationId =
-            response.conversationId;
-
-
-        /*
-         * Send text answer to client
-         */
-        this.send(
-            socket,
-            {
-                type: "answer",
-                text: response.answer,
-            }
-        );
-
-
-        /*
-         * Send answer to streaming TTS
-         */
-        if (state.tts) {
-
-            state.tts.sendText(
-                response.answer
-            );
-
-            state.tts.flush();
-
-        } else {
-
-            /*
-             * If TTS is not available,
-             * complete the turn immediately.
-             */
-            this.send(
-                socket,
+    /**
+     * Runs one survey turn. Without a customer reply this is the opening greeting.
+     */
+    private async runSurveyTurn(
+        socket: WebSocket,
+        state: VoiceConnectionState,
+        customerReply?: string,
+        ttsReady?: Promise<void>
+    ) {
+        state.processing = true;
+        try {
+            const turn = await this.aiCampaignService.callLeadWithAI(
+                state.campaignId!,
+                state.leadId!,
                 {
-                    type: "done",
+                    customerReply,
+                    conversationId: state.conversationId,
+                    surveySessionId: state.surveySessionId,
+                    surveyId: state.surveyId,
+                    skipTTS: true,
                 }
             );
+
+            // The caller hung up while the turn was being prepared
+            if (this.connections.get(socket) !== state) return;
+
+            state.conversationId = turn.conversationId;
+            state.surveySessionId = turn.surveySessionId;
+
+            const speech = turn.openingSpeech || turn.text || "";
+
+            if (!customerReply) {
+                this.send(socket, {
+                    type: "ready",
+                    conversationId: turn.conversationId || "",
+                    surveySessionId: turn.surveySessionId,
+                    surveyId: turn.surveyId,
+                    surveyName: turn.surveyName,
+                    initialSpeech: speech,
+                });
+            }
+
+            this.send(socket, {
+                type: "survey_state",
+                currentQuestionIndex: turn.currentQuestionIndex,
+                currentQuestionId: turn.currentQuestionId,
+                totalQuestions: turn.totalQuestions,
+                completed: turn.completed,
+                answers: turn.answers,
+                status: turn.status,
+            });
+            this.send(socket, {
+                type: "answer",
+                text: speech,
+                currentQuestionIndex: turn.currentQuestionIndex,
+                completed: turn.completed,
+            });
+
+            state.processing = false;
+            await ttsReady;
+            if (this.connections.get(socket) !== state) return;
+            await state.tts?.sendTextAndFlush(speech);
+        } catch (err: any) {
+            console.error("[RealtimeVoiceGateway] Survey turn error:", err.message);
+            this.send(socket, {
+                type: "error",
+                message: err.message || "Failed to process survey response",
+            });
+        } finally {
+            state.processing = false;
         }
-
-
-        /*
-         * Clear transcript for next turn.
-         */
-        state.transcript = "";
     }
 
-
-    private send(
-        socket: WebSocket,
-        message: RealtimeServerMessage
-    ) {
-
-        if (
-            socket.readyState !==
-            WebSocket.OPEN
-        ) {
+    private send(socket: WebSocket, message: RealtimeServerMessage) {
+        if (socket.readyState !== WebSocket.OPEN) {
             return;
         }
-
-
-        socket.send(
-            JSON.stringify(message)
-        );
+        socket.send(JSON.stringify(message));
     }
-}
+}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useCampaigns, useCallLeadWithAI } from "../../campaigns/hooks/useCampaigns";
+import { RealtimeVoiceClient, AudioStreamPlayer } from "../../../voice/realtimeVoice";
 import { useSurveys, useSurvey } from "../../surveys/hooks/useSurveys";
 import { useLeads } from "../../leads/hooks/useLeads";
 import {
@@ -44,8 +45,8 @@ export const AgentExecutionPage: React.FC = () => {
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>("");
   const [selectedSurveyId, setSelectedSurveyId] = useState<string>("");
   const [selectedLeadId, setSelectedLeadId] = useState<string>("");
-  const [customLeadName, setCustomLeadName] = useState<string>("Alex Morgan (Prospect)");
-  const [customLeadPhone, setCustomLeadPhone] = useState<string>("+91 98765 43210");
+  const [customLeadName, setCustomLeadName] = useState<string>("Select a lead");
+  const [customLeadPhone, setCustomLeadPhone] = useState<string>("");
   const [selectedLang, setSelectedLang] = useState<string>("en-IN");
 
   // Load detailed survey data (milestones & questions)
@@ -80,6 +81,8 @@ export const AgentExecutionPage: React.FC = () => {
   const isPlayingVoiceRef = useRef<boolean>(false);
   const isSendingRef = useRef<boolean>(false);
   const isMutedRef = useRef<boolean>(false);
+  const completedRef = useRef<boolean>(false);
+  const callTokenRef = useRef<number>(0); // Changes on every start/hang-up to discard stale async work
   const isSpeakerMutedRef = useRef<boolean>(false);
   const selectedCampaignIdRef = useRef<string>("");
   const selectedSurveyIdRef = useRef<string>("");
@@ -89,6 +92,8 @@ export const AgentExecutionPage: React.FC = () => {
   const currentQuestionIndexRef = useRef<number>(1);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const recognitionRef = useRef<any>(null);
+  const realtimeClientRef = useRef<RealtimeVoiceClient | null>(null);
+  const streamPlayerRef = useRef<AudioStreamPlayer>(new AudioStreamPlayer());
 
   // Handler Ref to allow recognition.onresult to always invoke the latest function instance
   const handleSendVoiceReplyRef = useRef<(text: string) => Promise<void>>(async () => {});
@@ -141,6 +146,12 @@ export const AgentExecutionPage: React.FC = () => {
     }
   }, []);
 
+  // The survey that belongs to a campaign, or "" when it has none
+  const findCampaignSurveyId = (cId: string): string => {
+    const linked = campaigns?.find((c) => c._id === cId)?.surveyId;
+    return linked?.toString() || surveys?.find((s) => s.campaignId === cId)?._id || "";
+  };
+
   // Auto-select initial campaign, survey & lead with query param priority
   useEffect(() => {
     const paramCampId = searchParams.get("campaignId");
@@ -163,8 +174,9 @@ export const AgentExecutionPage: React.FC = () => {
       }
     }
 
-    if (campaigns && campaigns.length > 0 && !selectedCampaignId) {
-      const camp = campaigns[0];
+    if (campaigns && campaigns.length > 0 && !selectedCampaignId && !surveysLoading) {
+      // Prefer a campaign that can actually be called
+      const camp = campaigns.find((c) => findCampaignSurveyId(c._id)) || campaigns[0];
       setSelectedCampaignId(camp._id);
       selectedCampaignIdRef.current = camp._id;
       if (camp.surveyId) {
@@ -172,7 +184,7 @@ export const AgentExecutionPage: React.FC = () => {
         selectedSurveyIdRef.current = camp.surveyId.toString();
       }
     }
-  }, [campaigns, searchParams, selectedCampaignId]);
+  }, [campaigns, surveysLoading, searchParams, selectedCampaignId]);
 
   useEffect(() => {
     const paramSurveyId = searchParams.get("surveyId");
@@ -185,54 +197,38 @@ export const AgentExecutionPage: React.FC = () => {
       }
     }
 
-    if (selectedCampaignId && surveys && surveys.length > 0 && !selectedSurveyId) {
-      const campaign = campaigns?.find((c) => c._id === selectedCampaignId);
-      if (campaign?.surveyId) {
-        setSelectedSurveyId(campaign.surveyId.toString());
-        selectedSurveyIdRef.current = campaign.surveyId.toString();
-      } else {
-        const match = surveys.find(
-          (s) => s.campaignId === selectedCampaignId || (campaign && s.name.toLowerCase().includes(campaign.name.toLowerCase()))
-        );
-        if (match) {
-          setSelectedSurveyId(match._id);
-          selectedSurveyIdRef.current = match._id;
-        }
+    if (selectedCampaignId && surveys && !selectedSurveyId) {
+      const match = findCampaignSurveyId(selectedCampaignId);
+      if (match) {
+        setSelectedSurveyId(match);
+        selectedSurveyIdRef.current = match;
       }
-    }
-
-    if (surveys && surveys.length > 0 && !selectedSurveyId) {
-      setSelectedSurveyId(surveys[0]._id);
-      selectedSurveyIdRef.current = surveys[0]._id;
     }
   }, [surveys, searchParams, selectedCampaignId, selectedSurveyId, campaigns]);
 
   useEffect(() => {
     if (leads && leads.length > 0 && !selectedLeadId) {
-      setSelectedLeadId(leads[0]._id);
-      selectedLeadIdRef.current = leads[0]._id;
-      setCustomLeadName(`${leads[0].firstName || ""} ${leads[0].lastName || ""}`.trim() || "Alex Morgan");
-      setCustomLeadPhone(leads[0].phone || "+91 98765 43210");
+      const paramLeadId = searchParams.get("leadId");
+      selectLead(leads.find((l) => l._id === paramLeadId)?._id || leads[0]._id);
     }
-  }, [leads, selectedLeadId]);
+  }, [leads, selectedLeadId, searchParams]);
 
   // When campaign changes, auto-link to matching survey if possible
   const handleCampaignChange = (cId: string) => {
     setSelectedCampaignId(cId);
     selectedCampaignIdRef.current = cId;
-    const campaign = campaigns?.find((c) => c._id === cId);
-    if (campaign && campaign.surveyId) {
-      setSelectedSurveyId(campaign.surveyId.toString());
-      selectedSurveyIdRef.current = campaign.surveyId.toString();
-    } else if (surveys && surveys.length > 0) {
-      const match = surveys.find(
-        (s) => s.campaignId === cId || (campaign && s.name.toLowerCase().includes(campaign.name.toLowerCase()))
-      );
-      if (match) {
-        setSelectedSurveyId(match._id);
-        selectedSurveyIdRef.current = match._id;
-      }
-    }
+    const surveyId = findCampaignSurveyId(cId);
+    setSelectedSurveyId(surveyId);
+    selectedSurveyIdRef.current = surveyId;
+  };
+
+  const selectLead = (leadId: string) => {
+    const lead = leads?.find((l) => l._id === leadId);
+    if (!lead) return;
+    setSelectedLeadId(leadId);
+    selectedLeadIdRef.current = leadId;
+    setCustomLeadName(`${lead.firstName || ""} ${lead.lastName || ""}`.trim() || "Unnamed lead");
+    setCustomLeadPhone(lead.phone || "No phone number");
   };
 
   // Call timer increment
@@ -252,6 +248,9 @@ export const AgentExecutionPage: React.FC = () => {
 
   // Stop current active audio
   const stopAudio = useCallback(() => {
+    try {
+      streamPlayerRef.current?.stop();
+    } catch {}
     if (activeAudioRef.current) {
       try {
         activeAudioRef.current.pause();
@@ -414,7 +413,10 @@ export const AgentExecutionPage: React.FC = () => {
 
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      console.warn("Speech recognition not supported in browser");
+      setLiveCaption({
+        speaker: "system",
+        text: "This browser cannot listen to your voice. Please use Google Chrome or Microsoft Edge.",
+      });
       return;
     }
 
@@ -468,6 +470,16 @@ export const AgentExecutionPage: React.FC = () => {
           console.warn("Speech recognition notice:", event.error);
         }
         setIsMicListening(false);
+        if (event.error === "not-allowed" || event.error === "service-not-allowed" || event.error === "audio-capture") {
+          // Retrying cannot help until the user grants access and unmutes
+          setIsMuted(true);
+          isMutedRef.current = true;
+          setLiveCaption({
+            speaker: "system",
+            text: "Microphone is blocked. Allow microphone access in your browser, then press the unmute button.",
+          });
+          return;
+        }
         // Automatically restart listening if call remains active
         if (callActiveRef.current && !isPlayingVoiceRef.current && !isSendingRef.current && !isMutedRef.current) {
           setTimeout(() => {
@@ -509,8 +521,17 @@ export const AgentExecutionPage: React.FC = () => {
     setCallActivityState("processing");
     setLiveCaption({ speaker: "user", text: spokenText.trim(), isInterim: false });
 
+    // If streaming client is active, send over WebSocket directly
+    // isSendingRef stays set until the answer, an error or a disconnect arrives
+    if (realtimeClientRef.current) {
+      realtimeClientRef.current.sendUserMessage(spokenText.trim());
+      return;
+    }
+
+    const callToken = callTokenRef.current;
+
     try {
-      const targetLeadId = selectedLeadIdRef.current || (leads && leads[0]?._id) || "6ac4e70c918d6edfb2f61424";
+      const targetLeadId = selectedLeadIdRef.current;
       const res = await callLeadMutation.mutateAsync({
         campaignId,
         surveyId: selectedSurveyIdRef.current,
@@ -519,6 +540,7 @@ export const AgentExecutionPage: React.FC = () => {
         conversationId: conversationIdRef.current,
         surveySessionId: surveySessionIdRef.current,
       });
+      if (callTokenRef.current !== callToken) return;
 
       if (res.conversationId) {
         setConversationId(res.conversationId);
@@ -543,16 +565,7 @@ export const AgentExecutionPage: React.FC = () => {
           res.openingSpeech || "Thank you so much for your time and feedback. Have a great day!",
           res.audioBase64,
           res.mimeType || "audio/wav",
-          () => {
-            setCallActive(false);
-            callActiveRef.current = false;
-            setCallActivityState("completed");
-            setLiveCaption({
-              speaker: "system",
-              text: "Survey call completed & response recorded to database.",
-              isInterim: false,
-            });
-          }
+          finishCall
         );
         return;
       }
@@ -560,6 +573,7 @@ export const AgentExecutionPage: React.FC = () => {
       // Normal next question turn
       speakWithAI(res.openingSpeech || "Thank you.", res.audioBase64, res.mimeType || "audio/wav");
     } catch (err: any) {
+      if (callTokenRef.current !== callToken) return;
       setCallActivityState("listening");
       setLiveCaption({
         speaker: "system",
@@ -574,7 +588,7 @@ export const AgentExecutionPage: React.FC = () => {
         }, 800);
       }
     } finally {
-      isSendingRef.current = false;
+      if (callTokenRef.current === callToken) isSendingRef.current = false;
     }
   };
 
@@ -583,12 +597,47 @@ export const AgentExecutionPage: React.FC = () => {
     handleSendVoiceReplyRef.current = handleSendVoiceReply;
   });
 
+  // The survey reached its end and the goodbye has been spoken
+  const finishCall = () => {
+    callTokenRef.current++;
+    realtimeClientRef.current?.disconnect();
+    realtimeClientRef.current = null;
+    stopListening();
+    streamPlayerRef.current.close();
+    setCallActive(false);
+    callActiveRef.current = false;
+    isSendingRef.current = false;
+    setCallActivityState("completed");
+    setLiveCaption({
+      speaker: "system",
+      text: "Survey call completed. Responses have been saved.",
+      isInterim: false,
+    });
+  };
+
+  // The AI finished speaking: hand the turn to the customer, or end the call
+  const handleSpeechFinished = () => {
+    isPlayingVoiceRef.current = false;
+    setIsPlayingVoice(false);
+    if (!callActiveRef.current) return;
+    if (completedRef.current) {
+      finishCall();
+      return;
+    }
+    setCallActivityState("listening");
+    setLiveCaption({ speaker: "listening", text: "Listening to your voice... (Hands-free active)" });
+    setTimeout(() => startContinuousListening(), 250);
+  };
+
   // Start Call Handler
   const handleStartCall = async () => {
     const campaignId = selectedCampaignIdRef.current || selectedCampaignId;
     if (!campaignId) return;
 
-    const targetLeadId = selectedLeadIdRef.current || selectedLeadId || (leads && leads[0]?._id) || "6ac4e70c918d6edfb2f61424";
+    const targetLeadId = selectedLeadIdRef.current || selectedLeadId;
+    if (!targetLeadId) return;
+    const callToken = ++callTokenRef.current;
+    const isCurrentCall = () => callTokenRef.current === callToken;
 
     // Unlock audio context on user gesture
     if (activeAudioRef.current) {
@@ -600,22 +649,122 @@ export const AgentExecutionPage: React.FC = () => {
     setCallActive(true);
     callActiveRef.current = true;
     setIsCallCompleted(false);
+    completedRef.current = false;
+    isSendingRef.current = false;
+    setConversationId(undefined);
+    conversationIdRef.current = undefined;
+    setSurveySessionId(undefined);
+    surveySessionIdRef.current = undefined;
     setCurrentQuestionIndex(1);
     currentQuestionIndexRef.current = 1;
     setCallDuration(0);
     setCallActivityState("connecting");
     setLiveCaption({
       speaker: "system",
-      text: "Connecting to caller provider line...",
+      text: `Calling ${customLeadName}...`,
       isInterim: false,
     });
 
+    // 1. Try Streaming Mode via WebSocket
+    try {
+      const player = new AudioStreamPlayer();
+      player.unlock();
+      streamPlayerRef.current = player;
+      player.setOnPlayEnd(handleSpeechFinished);
+
+      let answerText = "";
+      let hasAudio = false;
+
+      const client = new RealtimeVoiceClient({
+        onReady: (convId, details) => {
+          if (convId) {
+            setConversationId(convId);
+            conversationIdRef.current = convId;
+          }
+          if (details?.surveySessionId) {
+            setSurveySessionId(details.surveySessionId);
+            surveySessionIdRef.current = details.surveySessionId;
+          }
+        },
+        onSurveyState: (state) => {
+          if (state.currentQuestionIndex) {
+            setCurrentQuestionIndex(state.currentQuestionIndex);
+            currentQuestionIndexRef.current = state.currentQuestionIndex;
+          }
+          if (state.currentQuestionId) {
+            setCurrentQuestionId(state.currentQuestionId);
+          }
+          if (state.completed) {
+            completedRef.current = true;
+            setIsCallCompleted(true);
+          }
+        },
+        onThinking: () => {
+          setCallActivityState("processing");
+        },
+        onAnswer: (text) => {
+          answerText = text;
+          hasAudio = false;
+          isSendingRef.current = false;
+          stopListening();
+          isPlayingVoiceRef.current = true;
+          setIsPlayingVoice(true);
+          setLiveCaption({ speaker: "ai", text, isInterim: false });
+          setCallActivityState("speaking");
+        },
+        onAudio: (audioBase64, mimeType) => {
+          hasAudio = true;
+          if (!isSpeakerMutedRef.current) player.enqueueChunk(audioBase64, mimeType);
+        },
+        onDone: () => {
+          if (hasAudio || isSpeakerMutedRef.current) {
+            player.markEnd();
+          } else {
+            // Cloud voice unavailable: read the text with the browser voice
+            fallbackSpeechSynthesis(answerText, handleSpeechFinished);
+          }
+        },
+        onError: (err) => {
+          isSendingRef.current = false;
+          handleSpeechFinished();
+          setLiveCaption({ speaker: "system", text: `${err}. Please say that again.`, isInterim: false });
+        },
+        onClose: () => {
+          // Continue the same survey session over HTTP
+          realtimeClientRef.current = null;
+          isSendingRef.current = false;
+          if (isPlayingVoiceRef.current && hasAudio) {
+            player.markEnd();
+          } else {
+            handleSpeechFinished();
+          }
+        },
+      });
+
+      realtimeClientRef.current = client;
+
+      await client.connect({
+        campaignId,
+        surveyId: selectedSurveyIdRef.current || selectedSurveyId,
+        leadId: targetLeadId,
+        languageCode: selectedLang,
+      });
+
+      return;
+    } catch (wsErr) {
+      if (!isCurrentCall()) return; // Hung up while connecting
+      console.warn("[AgentExecutionPage] WebSocket stream connect fallback to HTTP:", wsErr);
+      realtimeClientRef.current = null;
+    }
+
+    // 2. Standard HTTP Turn Fallback
     try {
       const res = await callLeadMutation.mutateAsync({
         campaignId,
         surveyId: selectedSurveyIdRef.current || selectedSurveyId,
         leadId: targetLeadId,
       });
+      if (!isCurrentCall()) return;
 
       if (res.conversationId) {
         setConversationId(res.conversationId);
@@ -640,22 +789,29 @@ export const AgentExecutionPage: React.FC = () => {
         res.mimeType || "audio/wav"
       );
     } catch (err: any) {
-      setCallActivityState("listening");
+      if (!isCurrentCall()) return;
+      callTokenRef.current++;
+      streamPlayerRef.current.close();
+      setCallActive(false);
+      callActiveRef.current = false;
+      setCallActivityState("idle");
       setLiveCaption({
         speaker: "system",
-        text: `Line notice: ${err.message || "Connected via audio channel."}`,
+        text: `Call could not be connected: ${err.message || "voice server unavailable"}`,
         isInterim: false,
       });
-      setTimeout(() => {
-        startContinuousListening();
-      }, 500);
     }
   };
 
   // End Call Handler
   const handleEndCall = () => {
+    callTokenRef.current++;
+    isSendingRef.current = false;
     stopAudio();
+    streamPlayerRef.current.close();
     stopListening();
+    realtimeClientRef.current?.disconnect();
+    realtimeClientRef.current = null;
     setCallActive(false);
     callActiveRef.current = false;
     setCallActivityState("idle");
@@ -665,6 +821,18 @@ export const AgentExecutionPage: React.FC = () => {
       isInterim: false,
     });
   };
+
+  // Release the line, microphone and audio when leaving the page
+  useEffect(() => {
+    return () => {
+      callTokenRef.current++;
+      callActiveRef.current = false;
+      realtimeClientRef.current?.disconnect();
+      recognitionRef.current?.abort();
+      streamPlayerRef.current.close();
+      window.speechSynthesis?.cancel();
+    };
+  }, []);
 
   // Toggle Mute Microphone
   const handleToggleMute = () => {
@@ -729,6 +897,26 @@ export const AgentExecutionPage: React.FC = () => {
               </select>
             </div>
 
+            {/* Lead Selector */}
+            <div className="d-flex align-items-center gap-1 bg-light px-2 py-1 rounded-2 border">
+              <span className="text-secondary small fw-bold" style={{ fontSize: "11px" }}>
+                Lead:
+              </span>
+              <select
+                className="form-select form-select-sm border-0 bg-transparent py-0 fw-semibold"
+                style={{ fontSize: "12px", width: "160px" }}
+                value={selectedLeadId}
+                onChange={(e) => selectLead(e.target.value)}
+                disabled={callActive}
+              >
+                {leads?.map((l) => (
+                  <option key={l._id} value={l._id}>
+                    {`${l.firstName || ""} ${l.lastName || ""}`.trim() || l.phone || "Unnamed lead"}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* Language Selector */}
             <div className="d-flex align-items-center gap-1 bg-light px-2 py-1 rounded-2 border">
               <span className="text-secondary small fw-bold" style={{ fontSize: "11px" }}>
@@ -742,7 +930,6 @@ export const AgentExecutionPage: React.FC = () => {
                 disabled={callActive}
               >
                 <option value="en-IN">English (India)</option>
-                <option value="en-US">English (US)</option>
                 <option value="hi-IN">Hindi (India)</option>
               </select>
             </div>
@@ -1071,16 +1258,26 @@ export const AgentExecutionPage: React.FC = () => {
                 }`}
                 style={{ width: "52px", height: "52px" }}
                 onClick={() => {
-                  if (!isSpeakerMuted) {
+                  const muted = !isSpeakerMuted;
+                  setIsSpeakerMuted(muted);
+                  isSpeakerMutedRef.current = muted;
+                  if (muted && isPlayingVoice) {
                     stopAudio();
+                    handleSpeechFinished();
                   }
-                  setIsSpeakerMuted(!isSpeakerMuted);
                 }}
                 title={isSpeakerMuted ? "Unmute Speaker" : "Mute Speaker"}
               >
                 {isSpeakerMuted ? <VolumeX size={22} /> : <Volume2 size={22} />}
               </button>
             </>
+          ) : !surveysLoading && selectedCampaignId && !selectedSurveyId ? (
+            <div className="text-center">
+              <div className="text-warning mb-2">This campaign has no survey yet, so there is nothing to ask on the call.</div>
+              <Link to={`/campaigns/${selectedCampaignId}/survey`} className="btn btn-primary">
+                Create Survey
+              </Link>
+            </div>
           ) : (
             <>
               {/* Start Phone Call Button */}
@@ -1095,14 +1292,14 @@ export const AgentExecutionPage: React.FC = () => {
                   border: "none",
                 }}
                 onClick={handleStartCall}
-                disabled={!selectedCampaignId || callLeadMutation.isPending}
+                disabled={!selectedCampaignId || !selectedSurveyId || !selectedLeadId || callLeadMutation.isPending}
               >
                 {callLeadMutation.isPending ? (
                   <span className="spinner-border spinner-border-sm" role="status" />
                 ) : (
                   <PhoneCall size={24} />
                 )}
-                <span>Start Phone Call</span>
+                <span>Start Call</span>
               </button>
             </>
           )}

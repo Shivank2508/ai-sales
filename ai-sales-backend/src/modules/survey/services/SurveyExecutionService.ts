@@ -35,6 +35,8 @@ export interface SurveyExecutionResult {
     nextQuestion?: ISurveyQuestion | null;
     session: ISurveyResponse;
     extractedResult?: ExtractedAnswerResult;
+    /** Set when nothing was recorded because the reply was unclear. */
+    clarificationPrompt?: string;
 }
 
 export class SurveyExecutionService {
@@ -164,7 +166,8 @@ export class SurveyExecutionService {
     async submitNaturalLanguageAnswer(
         sessionId: string,
         questionId: string,
-        rawAnswer: string
+        rawAnswer: string,
+        options: { clarifyUnclear?: boolean } = {}
     ): Promise<SurveyExecutionResult> {
         const session = await this.responseRepository.findById(sessionId);
         if (!session) {
@@ -183,6 +186,18 @@ export class SurveyExecutionService {
 
         if (extracted.skipped) {
             return this.skipQuestion(sessionId, questionId);
+        }
+
+        if (options.clarifyUnclear && extracted.needsClarification) {
+            return {
+                completed: false,
+                currentQuestion,
+                nextQuestion: currentQuestion,
+                session: session.toObject(),
+                extractedResult: extracted,
+                clarificationPrompt:
+                    extracted.clarificationPrompt || currentQuestion.aiPrompt || currentQuestion.text,
+            };
         }
 
         const result = await this.submitAnswer(sessionId, {

@@ -22,7 +22,7 @@ export class SarvamSTTStreamService {
     ) { }
 
 
-    connect(): Promise<void> {
+    async connect(): Promise<void> {
         const apiKey = process.env.SARVAM_API_KEY;
 
         if (!apiKey) {
@@ -45,7 +45,8 @@ export class SarvamSTTStreamService {
                 {
                     headers: {
                         "Api-Subscription-Key": apiKey,
-                    }
+                    },
+                    handshakeTimeout: 8000,
                 }
             );
 
@@ -54,7 +55,7 @@ export class SarvamSTTStreamService {
                 resolve();
             });
 
-            this.socket.once("error", (error) => {
+            this.socket.on("error", (error) => {
                 this.options.onError?.(error);
                 reject(error);
             });
