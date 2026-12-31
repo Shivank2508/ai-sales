@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
-import { useCampaign, usePublishCampaign } from "../../campaigns/hooks/useCampaigns";
+import { useCampaign } from "../../campaigns/hooks/useCampaigns";
 import {
   useSurveyByCampaign,
   useSaveQuestions,
@@ -67,7 +67,6 @@ export const SurveyBuilderPage: React.FC = () => {
   const createSurveyMutation = useCreateSurvey();
   const updateSurveyMutation = useUpdateSurvey();
   const saveQuestionsMutation = useSaveQuestions();
-  const publishCampaignMutation = usePublishCampaign();
   const aiGenerateSurveyMutation = useGenerateAISurvey();
   const aiEditSurveyMutation = useEditAISurvey();
   const importQuestionsMutation = useImportQuestions();
@@ -86,7 +85,6 @@ export const SurveyBuilderPage: React.FC = () => {
   // Pre-flight Validation State
   const [validationResult, setValidationResult] = useState<ISurveyValidationResult | null>(null);
   const [isValidationOpen, setIsValidationOpen] = useState(false);
-  const [publishModalOpen, setPublishModalOpen] = useState(false);
 
   // AI Modal States
   const [showAiGenModal, setShowAiGenModal] = useState(false);
@@ -385,7 +383,7 @@ export const SurveyBuilderPage: React.FC = () => {
   }
 
   return (
-    <div className="d-flex flex-column" style={{ height: "calc(100vh - 120px)" }}>
+    <div className="d-flex flex-column question-builder">
       {/* Top Builder Header */}
       <div className="card shadow-sm border mb-2">
         <div className="card-body p-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -397,10 +395,6 @@ export const SurveyBuilderPage: React.FC = () => {
             <div>
               <div className="d-flex align-items-center gap-2">
                 <span className="fw-bold small text-dark">{survey?.name || "New Survey Flow"}</span>
-                <span className="badge bg-secondary-subtle text-secondary small">
-                  {campaign?.status === "active" ? "Published" : "Draft"}
-                </span>
-                <span className="badge bg-light text-secondary border small">{campaign?.language || "en-IN"}</span>
               </div>
               <span className="text-muted" style={{ fontSize: "11px" }}>
                 {saveStatus === "saving" ? (
@@ -422,16 +416,16 @@ export const SurveyBuilderPage: React.FC = () => {
               onClick={() => setShowAiGenModal(true)}
             >
               <Sparkles size={14} />
-              <span>AI Generate</span>
+              <span>Write with AI</span>
             </button>
 
             {/* AI Edit / Refine Button */}
             <button
-              className="btn btn-outline-purple btn-sm d-flex align-items-center gap-1"
+              className="btn btn-outline-primary btn-sm d-flex align-items-center gap-1"
               onClick={() => setShowAiEditModal(true)}
             >
               <Wand2 size={14} />
-              <span>AI Edit</span>
+              <span>Change with AI</span>
             </button>
 
             {/* Import Questions Button */}
@@ -441,79 +435,16 @@ export const SurveyBuilderPage: React.FC = () => {
               title="Upload file (.json, .csv, .pdf, .docx, .txt) to import questions"
             >
               <UploadCloud size={14} />
-              <span>Import Questions</span>
-            </button>
-
-            {/* Test Voice Call Button */}
-            <button
-              className="btn btn-outline-success btn-sm d-flex align-items-center gap-1"
-              onClick={() => {
-                setActiveVoiceQIndex(0);
-                setShowVoiceTestModal(true);
-                if (questions[0]) {
-                  handlePlayQuestionSpeech(questions[0].aiPrompt || questions[0].text);
-                }
-              }}
-              disabled={questions.length === 0}
-            >
-              <PhoneCall size={14} />
-              <span>Voice Test</span>
-            </button>
-
-            {/* Run Live Voice Call */}
-            <Link
-              to={`/ai-agents/live-execution?campaignId=${campaignId}${survey?._id ? `&surveyId=${survey._id}` : ""}`}
-              className="btn btn-success btn-sm d-flex align-items-center gap-1 shadow-sm px-3 fw-bold"
-            >
-              <PhoneCall size={14} />
-              <span>Run Live Call</span>
-            </Link>
-
-            {/* Logic Branching trigger for active question */}
-            {activeQuestion && (
-              <button
-                className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1"
-                onClick={() => setConditionModalQuestion(activeQuestion)}
-                style={{ fontSize: "12px" }}
-              >
-                <GitBranch size={14} />
-                <span>Logic Rules ({activeQuestion.conditionGroups?.length || 0})</span>
-              </button>
-            )}
-
-            <Link to={`/campaigns/${campaignId}/survey/flow`} className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1">
-              <Network size={14} />
-              <span className="d-none d-sm-inline">Flow</span>
-            </Link>
-
-            <button className="btn btn-outline-info btn-sm d-flex align-items-center gap-1" onClick={handleRunValidation}>
-              <ShieldCheck size={14} />
-              <span>Validate</span>
+              <span>Upload file</span>
             </button>
 
             <button
-              className="btn btn-secondary btn-sm d-flex align-items-center gap-1"
+              className="btn btn-primary btn-sm d-flex align-items-center gap-1"
               onClick={() => handleSave()}
               disabled={saveQuestionsMutation.isPending}
             >
               <Save size={14} />
               <span>Save</span>
-            </button>
-
-            <button
-              className="btn btn-success btn-sm d-flex align-items-center gap-1 shadow-sm"
-              onClick={() => {
-                const res = surveyApi.validateSurvey(survey ? { ...survey, questions } : null);
-                setValidationResult(res);
-                if (res.isValid) {
-                  setPublishModalOpen(true);
-                } else {
-                  setIsValidationOpen(true);
-                }
-              }}
-            >
-              <Send size={14} />
-              <span>Publish</span>
             </button>
           </div>
         </div>
@@ -540,13 +471,13 @@ export const SurveyBuilderPage: React.FC = () => {
             {activeQuestion ? (
               <div className="d-flex flex-column h-100">
                 <div className="p-2 border-bottom bg-light d-flex justify-content-between align-items-center">
-                  <span className="small fw-bold text-dark">Editing Question #{activeQuestion.order}</span>
+                  <span className="small fw-bold text-dark">Question {activeQuestion.order}</span>
                   <button
                     className="btn btn-outline-primary btn-sm d-flex align-items-center gap-1 py-1 px-2"
                     onClick={() => setConditionModalQuestion(activeQuestion)}
                   >
                     <Workflow size={14} />
-                    <span>Logic Branching ({activeQuestion.conditionGroups?.length || 0})</span>
+                    <span>Skip rules ({activeQuestion.conditionGroups?.length || 0})</span>
                   </button>
                 </div>
                 <div className="flex-grow-1 overflow-y-auto">
@@ -583,7 +514,7 @@ export const SurveyBuilderPage: React.FC = () => {
                 onChange={handleUpdateActiveQuestion}
               />
             ) : (
-              <div className="p-3 text-secondary small text-center">Select a question to inspect properties.</div>
+              <div className="p-3 text-secondary small text-center">Select a question.</div>
             )}
           </div>
         </div>
@@ -1039,21 +970,6 @@ export const SurveyBuilderPage: React.FC = () => {
       )}
 
       {/* Confirm Publish Modal */}
-      {publishModalOpen && (
-        <ConfirmModal
-          isOpen={publishModalOpen}
-          title="Publish Survey Campaign"
-          message={`Are you ready to publish "${campaign?.name}"? The AI voice agent will begin outbound interactions.`}
-          onConfirm={async () => {
-            await handleSave();
-            await publishCampaignMutation.mutateAsync(campaignId);
-            setPublishModalOpen(false);
-            navigate(`/campaigns/${campaignId}?tab=overview`);
-          }}
-          onCancel={() => setPublishModalOpen(false)}
-          confirmText="Publish Live"
-        />
-      )}
     </div>
   );
 };

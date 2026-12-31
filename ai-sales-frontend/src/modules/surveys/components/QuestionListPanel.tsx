@@ -67,7 +67,7 @@ export const QuestionListPanel: React.FC<QuestionListPanelProps> = ({
       {/* Header */}
       <div className="p-3 border-bottom d-flex justify-content-between align-items-center bg-light-subtle">
         <div>
-          <span className="fw-bold small text-dark d-block">Questions Flow</span>
+          <span className="fw-bold small text-dark d-block">Questions</span>
           <span className="text-muted" style={{ fontSize: "11px" }}>
             {questions.length} Question{questions.length !== 1 ? "s" : ""}
           </span>
@@ -78,7 +78,7 @@ export const QuestionListPanel: React.FC<QuestionListPanelProps> = ({
           style={{ fontSize: "12px", padding: "4px 10px" }}
         >
           <Plus size={14} />
-          <span>Add Question</span>
+          <span>Add</span>
         </button>
       </div>
 
@@ -86,7 +86,7 @@ export const QuestionListPanel: React.FC<QuestionListPanelProps> = ({
       <div className="flex-grow-1 overflow-y-auto p-2 d-flex flex-column gap-2">
         {questions.length === 0 ? (
           <div className="text-center py-4 text-muted small">
-            No questions yet. Click "+ Add Question" to start.
+            No questions yet. Click "Add" to start.
           </div>
         ) : (
           questions.map((q, idx) => {

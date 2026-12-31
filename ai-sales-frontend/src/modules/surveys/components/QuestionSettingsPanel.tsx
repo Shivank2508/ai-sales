@@ -1,6 +1,5 @@
 import React from "react";
 import { ISurveyQuestion, QuestionType } from "../../../types";
-import { Sliders, HelpCircle, Shield, Bot } from "lucide-react";
 
 interface QuestionSettingsPanelProps {
   question: ISurveyQuestion;
@@ -15,13 +14,12 @@ export const QuestionSettingsPanel: React.FC<QuestionSettingsPanelProps> = ({
     <div className="p-3 d-flex flex-column gap-3 bg-white border-start h-100 overflow-y-auto">
       {/* Header */}
       <div className="d-flex align-items-center gap-2 pb-2 border-bottom">
-        <Sliders size={16} className="text-primary" />
-        <span className="fw-bold small text-dark">Question Settings</span>
+        <span className="fw-bold small text-dark">Answer settings</span>
       </div>
 
       {/* 1. Question Type Selector */}
       <div>
-        <label className="form-label small fw-bold text-dark">Question Type</label>
+        <label className="form-label small fw-bold text-dark">Answer type</label>
         <select
           className="form-select form-select-sm"
           value={question.type}
@@ -45,22 +43,26 @@ export const QuestionSettingsPanel: React.FC<QuestionSettingsPanelProps> = ({
             onChange({ type: newType, options });
           }}
         >
-          <option value={QuestionType.YES_NO}>Yes / No (Binary)</option>
-          <option value={QuestionType.SINGLE_CHOICE}>Single Choice (Radio)</option>
-          <option value={QuestionType.MULTIPLE_CHOICE}>Multiple Choice (Checkboxes)</option>
-          <option value={QuestionType.RATING}>Rating Scale (1-5 / 1-10)</option>
-          <option value={QuestionType.TEXT}>Open Text / Spoken Voice</option>
-          <option value={QuestionType.NUMBER}>Number / Numeric</option>
+          <option value={QuestionType.YES_NO}>Yes / No</option>
+          <option value={QuestionType.SINGLE_CHOICE}>Choose one</option>
+          <option value={QuestionType.MULTIPLE_CHOICE}>Choose several</option>
+          <option value={QuestionType.RATING}>Rating</option>
+          <option value={QuestionType.TEXT}>Free answer</option>
+          <option value={QuestionType.NUMBER}>Number</option>
           <option value={QuestionType.DATE}>Date</option>
-          <option value={QuestionType.AI_CLASSIFICATION}>AI Classification</option>
-          <option value={QuestionType.AI_INTENT}>AI Intent Extraction</option>
+          {question.type === QuestionType.AI_CLASSIFICATION && (
+            <option value={QuestionType.AI_CLASSIFICATION}>AI sorts the answer</option>
+          )}
+          {question.type === QuestionType.AI_INTENT && (
+            <option value={QuestionType.AI_INTENT}>AI finds the intent</option>
+          )}
         </select>
       </div>
 
       {/* 2. Required Toggle */}
       <div className="form-check form-switch d-flex justify-content-between align-items-center ps-0 border-bottom pb-2">
         <label className="form-check-label small fw-semibold" htmlFor="requiredSwitch">
-          Required Question
+          Must be answered
         </label>
         <input
           className="form-check-input ms-0"
@@ -74,7 +76,7 @@ export const QuestionSettingsPanel: React.FC<QuestionSettingsPanelProps> = ({
       {/* 3. Multiple Choice Constraints */}
       {question.type === QuestionType.MULTIPLE_CHOICE && (
         <div className="d-flex flex-column gap-2 border-bottom pb-2">
-          <span className="small fw-bold text-dark">Selection Constraints</span>
+          <span className="small fw-bold text-dark">How many can be chosen</span>
           <div className="row g-2">
             <div className="col-6">
               <label className="form-label text-muted small" style={{ fontSize: "11px" }}>Min Selections</label>
@@ -127,9 +129,12 @@ export const QuestionSettingsPanel: React.FC<QuestionSettingsPanelProps> = ({
         </div>
       )}
 
+      <details>
+        <summary className="small fw-semibold">More options</summary>
+        <div className="d-flex flex-column gap-3 pt-3">
       {/* 5. Special Options: "Don't know" and "Prefer not to answer" */}
-      <div className="d-flex flex-column gap-2 border-bottom pb-2">
-        <span className="small fw-bold text-dark">Skip / Fallback Options</span>
+      <div className="d-flex flex-column gap-2">
+        <span className="small fw-bold text-dark">Customer can also say</span>
         <div className="form-check">
           <input
             className="form-check-input"
@@ -139,7 +144,7 @@ export const QuestionSettingsPanel: React.FC<QuestionSettingsPanelProps> = ({
             onChange={(e) => onChange({ allowDontKnow: e.target.checked })}
           />
           <label className="form-check-label small" htmlFor="allowDontKnow">
-            Allow "Don't know"
+            "Don't know"
           </label>
         </div>
         <div className="form-check">
@@ -151,34 +156,23 @@ export const QuestionSettingsPanel: React.FC<QuestionSettingsPanelProps> = ({
             onChange={(e) => onChange({ allowPreferNotToAnswer: e.target.checked })}
           />
           <label className="form-check-label small" htmlFor="allowPreferNot">
-            Allow "Prefer not to answer"
+            "Prefer not to answer"
           </label>
         </div>
       </div>
 
-      {/* 6. Expected Answer Format */}
-      <div>
-        <label className="form-label small fw-bold text-dark">Expected Output Format</label>
-        <input
-          type="text"
-          className="form-control form-control-sm"
-          placeholder="e.g. String, Array, or Enum"
-          value={question.expectedAnswerFormat || ""}
-          onChange={(e) => onChange({ expectedAnswerFormat: e.target.value })}
-        />
-      </div>
-
-      {/* 7. Unique Question ID */}
-      <div>
-        <label className="form-label small fw-bold text-dark">Question Identifier (ID)</label>
-        <input
-          type="text"
-          className="form-control form-control-sm font-monospace text-muted"
-          value={question.questionId}
-          disabled
-        />
-        <span className="text-muted" style={{ fontSize: "10.5px" }}>Referenced by condition branching</span>
-      </div>
+          <div>
+            <label className="form-label small fw-bold text-dark" htmlFor="answerFormat">Answer format</label>
+            <input
+              type="text"
+              id="answerFormat"
+              className="form-control form-control-sm"
+              value={question.expectedAnswerFormat || ""}
+              onChange={(e) => onChange({ expectedAnswerFormat: e.target.value })}
+            />
+          </div>
+        </div>
+      </details>
     </div>
   );
 };

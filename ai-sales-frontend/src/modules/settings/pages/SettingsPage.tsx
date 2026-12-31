@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { Settings, Shield, Key, Bell, Globe, PhoneCall, Radio, CheckCircle2, AlertCircle, Copy, Check, Send, Zap, Award } from "lucide-react";
+import { PhoneCall, Radio, CheckCircle2, AlertCircle, Copy, Check, } from "lucide-react";
 import { useTwilioStatus, useTelnyxStatus, useExotelStatus } from "../../campaigns/hooks/useCampaigns";
+import { ChangePasswordCard } from "../../auth/ChangePasswordCard";
 import { axiosInstance } from "../../../services/api/apiClient";
 
 export const SettingsPage: React.FC = () => {
@@ -8,7 +9,7 @@ export const SettingsPage: React.FC = () => {
   const { data: telnyxStatus, refetch: refetchTelnyx } = useTelnyxStatus();
   const { data: twilioStatus, refetch: refetchTwilio } = useTwilioStatus();
   const [activeProvider, setActiveProvider] = useState<"exotel" | "telnyx" | "twilio">("exotel");
-  const [testPhoneNumber, setTestPhoneNumber] = useState("+918923212675");
+  const [testPhoneNumber, setTestPhoneNumber] = useState("");
   const [callingState, setCallingState] = useState<{ loading: boolean; message?: string; success?: boolean } | null>(null);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
@@ -21,6 +22,7 @@ export const SettingsPage: React.FC = () => {
   const handleTestCall = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!testPhoneNumber.trim()) return;
+    if (!window.confirm(`Call ${testPhoneNumber.trim()} now?`)) return;
 
     setCallingState({ loading: true });
     try {
@@ -65,10 +67,7 @@ export const SettingsPage: React.FC = () => {
       <div className="card shadow-sm border p-3">
         <div className="d-flex justify-content-between align-items-center">
           <div>
-            <h1 className="h5 fw-bold mb-0 text-dark">Platform &amp; Telephony Settings</h1>
-            <span className="text-muted small" style={{ fontSize: "11px" }}>
-              Indian Cloud Telephony (Exotel), Wholesale Carrier (Telnyx), and AI Outreach Webhooks.
-            </span>
+            <h1 className="h5 fw-bold mb-0 text-dark">Phone settings</h1>
           </div>
           <div className="btn-group btn-group-sm" role="group">
             <button
@@ -76,15 +75,13 @@ export const SettingsPage: React.FC = () => {
               className={`btn ${activeProvider === "exotel" ? "btn-primary" : "btn-outline-secondary"}`}
               onClick={() => setActiveProvider("exotel")}
             >
-              <Award size={13} className="me-1" />
-              Exotel (India #1)
+              Exotel
             </button>
             <button
               type="button"
               className={`btn ${activeProvider === "telnyx" ? "btn-primary" : "btn-outline-secondary"}`}
               onClick={() => setActiveProvider("telnyx")}
             >
-              <Zap size={13} className="me-1" />
               Telnyx
             </button>
             <button
@@ -107,10 +104,7 @@ export const SettingsPage: React.FC = () => {
                 <PhoneCall size={20} />
               </div>
               <div>
-                <h5 className="fw-bold mb-0 fs-6">Exotel Indian Cloud Telephony</h5>
-                <div className="text-muted small">
-                  Native Indian Virtual Numbers (`+91`) &bull; ~₹0.40/min &bull; Zero foreign regulatory friction
-                </div>
+                <h5 className="fw-bold mb-0 fs-6">Exotel</h5>
               </div>
             </div>
             <span
@@ -131,6 +125,8 @@ export const SettingsPage: React.FC = () => {
             </span>
           </div>
 
+          <details className="mb-4">
+            <summary className="small fw-semibold mb-3">Technical details</summary>
           {/* Exotel Live Status Summary */}
           <div className="p-3 bg-light rounded-3 mb-4 border">
             <div className="row g-2 small">
@@ -198,12 +194,13 @@ export const SettingsPage: React.FC = () => {
               </div>
             </div>
           </div>
+          </details>
 
           {/* Test Call Dialing Form */}
           <div className="border-top pt-3">
-            <h6 className="fw-bold small mb-2">Test Live Indian Outbound Call via Exotel</h6>
+            <h6 className="fw-bold small mb-2">Make a test call</h6>
             <p className="text-muted small mb-3">
-              Dial an Indian mobile number to verify the AI sales conversation flow.
+              This rings a real phone.
             </p>
 
             <form onSubmit={handleTestCall} className="row g-2 align-items-center">
@@ -211,7 +208,7 @@ export const SettingsPage: React.FC = () => {
                 <input
                   type="text"
                   className="form-control form-control-sm font-monospace"
-                  placeholder="+918923212675"
+                  placeholder="+91 phone number"
                   value={testPhoneNumber}
                   onChange={(e) => setTestPhoneNumber(e.target.value)}
                   disabled={callingState?.loading}
@@ -226,12 +223,12 @@ export const SettingsPage: React.FC = () => {
                   {callingState?.loading ? (
                     <>
                       <span className="spinner-border spinner-border-sm" role="status"></span>
-                      <span>Calling via Exotel...</span>
+                      <span>Calling...</span>
                     </>
                   ) : (
                     <>
                       <PhoneCall size={14} />
-                      <span>Dial with Exotel</span>
+                      <span>Call this number</span>
                     </>
                   )}
                 </button>
@@ -327,20 +324,8 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Organization Profile Card */}
-      <div className="card shadow-sm border p-4">
-        <h6 className="fw-bold fs-6 mb-3">Organization Profile</h6>
-        <div className="row g-3">
-          <div className="col-12 col-md-6">
-            <label className="form-label small fw-bold">Company / Business Name</label>
-            <input type="text" className="form-control form-control-sm" defaultValue="AI Enterprise Labs" />
-          </div>
-          <div className="col-12 col-md-6">
-            <label className="form-label small fw-bold">Default Timezone</label>
-            <input type="text" className="form-control form-control-sm" defaultValue="Asia/Kolkata (IST)" />
-          </div>
-        </div>
-      </div>
+
+      <ChangePasswordCard />
     </div>
   );
 };

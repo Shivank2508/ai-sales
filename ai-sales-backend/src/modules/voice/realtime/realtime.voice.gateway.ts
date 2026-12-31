@@ -24,8 +24,25 @@ import {
 import {
     AICampaignService,
 } from "../../campaign/services/AICampaignService";
+import { CampaignLeadModel } from "../../campaign/models/CampaignLead.model";
+import { AuthUser, getUserByToken } from "../../auth/auth.service";
+
+const LOGIN_TIMEOUT_MS = 15 * 1000;
+
+// The test login is public and every call costs AI credits
+const TEST_CALLS_PER_DAY = 40;
+const TEST_CALLS_AT_ONCE = 3;
+const TEST_CALL_MAX_MS = 5 * 60 * 1000;
+const TEST_CALL_MAX_REPLIES = 30;
+const TEST_REPLY_MAX_LENGTH = 500;
+
+interface TestCall {
+    replies: number;
+    timer: NodeJS.Timeout;
+}
 
 interface VoiceConnectionState {
+    isTestUser?: boolean;
     productId?: string;
     campaignId?: string;
     leadId?: string;
@@ -43,14 +60,22 @@ export class RealtimeVoiceGateway {
     private readonly voiceService = new RealtimeVoiceService();
     private readonly aiCampaignService = new AICampaignService();
     private readonly connections = new Map<WebSocket, VoiceConnectionState>();
+    private readonly users = new Map<WebSocket, AuthUser>();
+    private readonly testCalls = new Map<WebSocket, TestCall>();
+    private testCallsToday = { day: "", count: 0 };
 
     register(wss: WebSocketServer) {
         wss.on("connection", (socket) => {
             console.log("Realtime voice client connected");
 
+            const loginTimer = setTimeout(() => {
+                if (!this.users.has(socket)) socket.close();
+            }, LOGIN_TIMEOUT_MS);
+
             socket.on("message", async (raw) => {
                 try {
                     const message = JSON.parse(raw.toString()) as RealtimeClientMessage;
+                    if (!(await this.authorize(socket, message))) return;
                     await this.handleMessage(socket, message);
                 } catch (error) {
                     console.error("Realtime voice error:", error);
@@ -67,12 +92,76 @@ export class RealtimeVoiceGateway {
                 state?.stt?.close();
                 state?.tts?.close();
                 this.connections.delete(socket);
+                clearTimeout(loginTimer);
+                clearTimeout(this.testCalls.get(socket)?.timer);
+                this.testCalls.delete(socket);
+                this.users.delete(socket);
             });
 
             socket.on("error", (error) => {
                 console.error("Realtime voice socket error:", error);
             });
         });
+    }
+
+    /** The login token arrives with "start"; nothing else is accepted before it. */
+    private async authorize(socket: WebSocket, message: RealtimeClientMessage): Promise<boolean> {
+        let user = this.users.get(socket);
+        if (!user) {
+            const found = message.type === "start" ? await getUserByToken(message.token) : null;
+            if (!found) {
+                this.send(socket, { type: "error", message: "Please log in." });
+                socket.close();
+                return false;
+            }
+            if (socket.readyState !== WebSocket.OPEN) return false;
+            this.users.set(socket, found);
+            user = found;
+        }
+        return user.role === "admin" || this.authorizeTestUser(socket, message, user);
+    }
+
+    /** Test users can only make short demo calls, never reach another campaign or lead. */
+    private async authorizeTestUser(socket: WebSocket, message: RealtimeClientMessage, user: AuthUser): Promise<boolean> {
+        const call = this.testCalls.get(socket);
+
+        if (message.type === "start" && !call) {
+            const today = new Date().toISOString().slice(0, 10);
+            if (this.testCallsToday.day !== today) this.testCallsToday = { day: today, count: 0 };
+            if (this.testCallsToday.count >= TEST_CALLS_PER_DAY || this.testCalls.size >= TEST_CALLS_AT_ONCE) {
+                this.send(socket, { type: "error", message: "The test call limit is reached. Please try again later." });
+                socket.close();
+                return false;
+            }
+            this.testCallsToday.count++;
+            this.testCalls.set(socket, {
+                replies: 0,
+                timer: setTimeout(() => socket.close(), TEST_CALL_MAX_MS),
+            });
+
+            const demoLead = user.demoCampaignId
+                ? await CampaignLeadModel.findOne({ campaignId: user.demoCampaignId }).lean()
+                : null;
+            if (!demoLead) throw new Error("The demo campaign is not available.");
+            message.campaignId = user.demoCampaignId;
+            message.leadId = demoLead.leadId.toString();
+            delete message.surveyId;
+            delete message.surveySessionId;
+            delete message.conversationId;
+            delete message.productId;
+            return true;
+        }
+
+        if (call && message.type === "interrupt") return true;
+        if (call && message.type === "user_message" && typeof message.text === "string") {
+            if (++call.replies > TEST_CALL_MAX_REPLIES) {
+                socket.close();
+                return false;
+            }
+            message.text = message.text.slice(0, TEST_REPLY_MAX_LENGTH);
+            return true;
+        }
+        return false;
     }
 
     private async handleMessage(socket: WebSocket, message: RealtimeClientMessage) {
@@ -141,6 +230,7 @@ export class RealtimeVoiceGateway {
 
                 // 3. Store connection state
                 const state: VoiceConnectionState = {
+                    isTestUser: this.users.get(socket)?.role === "test",
                     productId: message.productId,
                     campaignId: message.campaignId,
                     leadId: message.leadId,
@@ -311,6 +401,7 @@ export class RealtimeVoiceGateway {
                     surveySessionId: state.surveySessionId,
                     surveyId: state.surveyId,
                     skipTTS: true,
+                    surveyOnly: state.isTestUser,
                 }
             );
 

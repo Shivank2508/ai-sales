@@ -8,10 +8,10 @@ export const CAMPAIGN_KEYS = {
   detail: (id: string) => [...CAMPAIGN_KEYS.all, "detail", id] as const,
 };
 
-export const useCampaigns = (filters?: { status?: string; type?: string; search?: string }) => {
+export const useCampaigns = () => {
   return useQuery({
-    queryKey: CAMPAIGN_KEYS.list(filters),
-    queryFn: () => campaignApi.getCampaigns(filters),
+    queryKey: CAMPAIGN_KEYS.list(),
+    queryFn: () => campaignApi.getCampaigns(),
   });
 };
 

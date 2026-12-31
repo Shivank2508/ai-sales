@@ -25,16 +25,9 @@ export interface ILead {
 export const leadApi = {
   // GET all leads (optionally filtered by campaignId)
   async getLeads(campaignId?: string): Promise<ILead[]> {
-    try {
-      const params = campaignId ? { campaignId } : undefined;
-      const res = await axiosInstance.get("/api/leads", { params });
-      if (res.data?.data && Array.isArray(res.data.data)) {
-        return res.data.data;
-      }
-    } catch (err) {
-      console.warn("Backend getLeads error:", err);
-    }
-    return [];
+    const params = campaignId ? { campaignId } : undefined;
+    const res = await axiosInstance.get("/api/leads", { params });
+    return res.data?.data || [];
   },
 
   // GET single lead

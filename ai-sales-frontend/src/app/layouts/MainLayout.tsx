@@ -2,12 +2,13 @@ import React, { useState } from "react";
 import { Outlet } from "react-router-dom";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
+import { isTestUser } from "../../modules/auth/session";
 
 export const MainLayout: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
-    <div className="d-flex min-vh-100 bg-light-subtle">
+    <div className="d-flex min-vh-100">
       {/* Sidebar */}
       <Sidebar
         isOpen={sidebarOpen}
@@ -27,7 +28,10 @@ export const MainLayout: React.FC = () => {
       <div className="flex-grow-1 d-flex flex-column overflow-hidden">
         <Header onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
         <main className="flex-grow-1 p-3 p-md-4 overflow-y-auto">
-          <div className="container-fluid px-0" style={{ maxWidth: "1400px" }}>
+          <div className="container-fluid px-0" style={{ maxWidth: "1100px" }}>
+            {isTestUser() && (
+              <div className="alert alert-info">You are using the test login. It shows one demo campaign with no real customers.</div>
+            )}
             <Outlet />
           </div>
         </main>

@@ -3,6 +3,7 @@ import { VoiceLatencyResult } from "./voice-latency.types";
 export type RealtimeClientMessage =
     | {
           type: "start";
+          token?: string;
           productId?: string;
           campaignId?: string;
           leadId?: string;

@@ -1,6 +1,8 @@
 import express from "express";
 import cors from "cors";
 import "dotenv/config";
+import authRoutes, { accountRoutes } from "./modules/auth/auth.routes";
+import { requireLogin } from "./modules/auth/auth.middleware";
 import { leadRouter } from "./modules/leads/lead.routes";
 import { productRouter } from "./modules/products/product.routes";
 import { knowledgeRouter } from "./modules/knowledge/knowledge.routes";
@@ -14,6 +16,7 @@ import surveyRoutes from "./modules/survey/routes/survey.routes";
 import surveySessionRoutes from "./modules/survey/routes/survey-session.routes";
 import campaignRoutes from "./modules/campaign/routes/campaign.routes";
 import analyticsRoutes from "./modules/analytics/routes/analytics.routes";
+import reportRoutes from "./modules/reports/report.routes";
 import businessInsightsRoutes from "./modules/insights/routes/business-insights.routes";
 
 import twilioRoutes from "./modules/voice/twilio.routes";
@@ -21,6 +24,8 @@ import telnyxRoutes from "./modules/voice/telnyx.routes";
 import exotelRoutes from "./modules/voice/exotel.routes";
 
 const app = express();
+// Render sits in front as one proxy; needed for the caller's real address
+app.set("trust proxy", 1);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cors());
@@ -29,6 +34,12 @@ app.use(cors());
 app.get("/health", (req, res) => {
     res.json({ message: "ok" });
 });
+
+app.use("/api/auth", authRoutes);
+
+// Everything below needs a login, except the phone provider callbacks
+app.use(requireLogin);
+app.use("/api/account", accountRoutes);
 
 // Module routes
 app.use("/leads", leadRouter);
@@ -78,6 +89,8 @@ app.use("/api/campaigns", campaignRoutes);
 
 app.use("/analytics", analyticsRoutes);
 app.use("/api/analytics", analyticsRoutes);
+
+app.use("/api/reports", reportRoutes);
 
 app.use("/insights", businessInsightsRoutes);
 app.use("/api/insights", businessInsightsRoutes);

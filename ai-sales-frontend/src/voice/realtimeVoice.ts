@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "../services/api/apiClient";
+import { getToken } from "../modules/auth/session";
 import pcmWorkletUrl from "./pcmProcessor.worklet.js?url";
 
 export interface RealtimeSurveyState {
@@ -229,7 +230,7 @@ export class RealtimeVoiceClient {
                         () => reject(new Error("Voice call took too long to start")),
                         START_TIMEOUT_MS
                     );
-                    socket.send(JSON.stringify({ type: "start", ...payload }));
+                    socket.send(JSON.stringify({ type: "start", token: getToken(), ...payload }));
                 };
                 socket.onmessage = (event) => {
                     if (this.socket === socket) this.handleMessage(event.data);

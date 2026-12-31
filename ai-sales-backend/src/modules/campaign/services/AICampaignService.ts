@@ -270,6 +270,8 @@ Return JSON matching this schema:
             surveySessionId?: string;
             surveyId?: string;
             skipTTS?: boolean;
+            /** Never hand questions to the general agent, whose tools reach other leads and campaigns. */
+            surveyOnly?: boolean;
         } = {}
     ): Promise<any> {
         // Every database round trip is silence on the call, so independent work runs in parallel
@@ -511,6 +513,7 @@ Return JSON matching this schema:
                     conversationId,
                     surveyQuestionsList,
                     surveyDoc,
+                    surveyOnly: options.surveyOnly,
                 });
 
                 speechText = dynamicTurn.speechText;
@@ -1738,6 +1741,7 @@ Return ONLY JSON.`;
         conversationId?: string;
         surveyQuestionsList: any[];
         surveyDoc?: any;
+        surveyOnly?: boolean;
     }): Promise<{
         speechText: string;
         currentQuestion: any;
@@ -1773,6 +1777,14 @@ Return ONLY JSON.`;
         const isOffSurveyQuestion =
             customerText.includes("?") ||
             /^(what|why|how|who|when|where|can you|could you|would you|do you|is there|are there|tell me|explain|cost|pricing|who are you|which company)\b/i.test(lowerText);
+
+        if (isOffSurveyQuestion && params.surveyOnly) {
+            return {
+                speechText: `I can only help with this short survey. ${currentQuestion?.aiPrompt || currentQuestion?.text || ""}`.trim(),
+                currentQuestion,
+                isCompleted: false,
+            };
+        }
 
         if (isOffSurveyQuestion) {
             try {

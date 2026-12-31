@@ -98,7 +98,7 @@ export class LeadService {
                 campaignId: new Types.ObjectId(campaignId)
             }).populate("leadId").lean().exec();
 
-            const leads = campaignLeads
+            return campaignLeads
                 .map((cl: any) => {
                     if (cl.leadId) {
                         return {
@@ -111,8 +111,6 @@ export class LeadService {
                     return null;
                 })
                 .filter(Boolean);
-
-            if (leads.length > 0) return leads;
         }
         return this.leadRepository.findAll();
     }

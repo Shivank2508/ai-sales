@@ -4,94 +4,21 @@ import { CampaignStatus, ICampaign } from "../../../types";
 
 export const campaignApi = {
   // GET all campaigns
-  async getCampaigns(filters?: { status?: string; type?: string; search?: string }): Promise<ICampaign[]> {
-    try {
-      const res = await axiosInstance.get("/api/campaigns");
-      if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length > 0) {
-        return res.data.data;
-      }
-    } catch (err) {
-      console.warn("Backend campaigns fetch error:", err);
-    }
-
-    let list = mockStore.getCampaigns();
-    if (filters?.status && filters.status !== "all") {
-      list = list.filter((c) => c.status === filters.status);
-    }
-    if (filters?.type && filters.type !== "all") {
-      list = list.filter((c) => c.type === filters.type);
-    }
-    if (filters?.search) {
-      const s = filters.search.toLowerCase();
-      list = list.filter(
-        (c) =>
-          c.name.toLowerCase().includes(s) ||
-          c.description?.toLowerCase().includes(s) ||
-          c.product?.toLowerCase().includes(s)
-      );
-    }
-    return list;
+  async getCampaigns(): Promise<ICampaign[]> {
+    const res = await axiosInstance.get("/api/campaigns");
+    return res.data?.data || [];
   },
 
   // GET single campaign by ID
   async getCampaignById(id: string): Promise<ICampaign> {
-    try {
-      const res = await axiosInstance.get(`/api/campaigns/${id}`);
-      if (res.data?.data) {
-        return res.data.data;
-      }
-    } catch {
-      // Fallback
-    }
-
-    const list = mockStore.getCampaigns();
-    const found = list.find((c) => c._id === id);
-    if (!found) {
-      throw new Error(`Campaign with ID ${id} not found.`);
-    }
-    return found;
+    const res = await axiosInstance.get(`/api/campaigns/${id}`);
+    return res.data.data;
   },
 
   // CREATE campaign
   async createCampaign(payload: Partial<ICampaign>): Promise<ICampaign> {
-    const newCampaign: ICampaign = {
-      _id: `camp-${Date.now()}`,
-      name: payload.name || "Untitled Campaign",
-      description: payload.description || "",
-      businessId: payload.businessId || "biz-pg-01",
-      businessName: payload.businessName || "Procter & Gamble Consumer Insights",
-      type: payload.type || ("survey" as any),
-      status: CampaignStatus.DRAFT,
-      product: payload.product || "Core Product",
-      startDate: payload.startDate || new Date().toISOString().split("T")[0],
-      endDate: payload.endDate || "",
-      targetAudience: payload.targetAudience || "General consumers",
-      language: payload.language || "en-IN",
-      createdBy: "user-insights-lead",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      responsesCount: 0,
-      completedResponsesCount: 0,
-      completionRate: 0,
-      avgDurationSeconds: 0,
-      positiveIntentPercentage: 0,
-      negativeIntentPercentage: 0,
-      neutralIntentPercentage: 0,
-    };
-
-    try {
-      const res = await axiosInstance.post("/api/campaigns", newCampaign);
-      if (res.data?.data) {
-        return res.data.data;
-      }
-    } catch {
-      // Fallback
-    }
-
-    const list = mockStore.getCampaigns();
-    list.unshift(newCampaign);
-    mockStore.saveCampaigns(list);
-    return newCampaign;
+    const res = await axiosInstance.post("/api/campaigns", payload);
+    return res.data.data;
   },
 
   // UPDATE campaign
@@ -156,15 +83,7 @@ export const campaignApi = {
 
   // DELETE campaign
   async deleteCampaign(id: string): Promise<boolean> {
-    try {
-      await axiosInstance.delete(`/api/campaigns/${id}`);
-    } catch {
-      // Fallback
-    }
-
-    const list = mockStore.getCampaigns();
-    const filtered = list.filter((c) => c._id !== id);
-    mockStore.saveCampaigns(filtered);
+    await axiosInstance.delete(`/api/campaigns/${id}`);
     return true;
   },
 
