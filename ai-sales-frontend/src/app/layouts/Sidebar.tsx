@@ -2,6 +2,7 @@ import React from "react";
 import { NavLink } from "react-router-dom";
 import { BookOpen, FileText, Megaphone, Phone, LogOut, Settings, Users } from "lucide-react";
 
+import { VoiceWave } from "../../components/common/VoiceWave";
 import { axiosInstance } from "../../services/api/apiClient";
 import { endSession, getUser, isTestUser } from "../../modules/auth/session";
 
@@ -33,7 +34,10 @@ export const Sidebar: React.FC<{ isOpen: boolean; onCloseMobile?: () => void }> 
 
   return (
     <nav className={`app-sidebar ${isOpen ? "open" : ""}`} aria-label="Main menu">
-      <NavLink to="/campaigns" className="side-brand" onClick={onCloseMobile}>AgentFlow</NavLink>
+      <NavLink to="/campaigns" className="side-brand" onClick={onCloseMobile}>
+        <VoiceWave />
+        AgentFlow
+      </NavLink>
       {links(MAIN)}
       <div className="mt-auto pt-3 border-top">
         {!isTestUser() && links(SETUP)}

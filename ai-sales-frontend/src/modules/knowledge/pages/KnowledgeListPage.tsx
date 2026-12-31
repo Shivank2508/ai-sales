@@ -354,7 +354,7 @@ export const KnowledgeListPage: React.FC = () => {
                       <div className="d-flex flex-wrap align-items-center gap-2">
                         <span className={getTypeBadge(item.type)}>{item.type}</span>
                         {campaignLabel && (
-                          <span className="badge bg-purple-subtle text-purple border" style={{ backgroundColor: "#f3e8ff", color: "#6b21a8", borderColor: "#d8b4fe" }}>
+                          <span className="badge bg-purple-subtle text-purple border">
                             <Megaphone size={11} className="me-1 inline" />
                             {campaignLabel}
                           </span>

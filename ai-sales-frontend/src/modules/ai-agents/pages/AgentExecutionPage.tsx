@@ -4,6 +4,7 @@ import { useCampaigns, useCallLeadWithAI } from "../../campaigns/hooks/useCampai
 import { RealtimeVoiceClient, AudioStreamPlayer } from "../../../voice/realtimeVoice";
 import { useSurveys, useSurvey } from "../../surveys/hooks/useSurveys";
 import { useLeads } from "../../leads/hooks/useLeads";
+import { VoiceWave } from "../../../components/common/VoiceWave";
 import { Mic, MicOff, Phone, PhoneOff, Volume2, VolumeX } from "lucide-react";
 
 type CallActivityState = "idle" | "connecting" | "speaking" | "listening" | "processing" | "completed";
@@ -941,6 +942,10 @@ export const AgentExecutionPage: React.FC = () => {
         <div className="text-secondary mb-4">
           {customLeadPhone}
           {callActive && ` | ${minutes}:${seconds}`}
+        </div>
+
+        <div className="mb-4">
+          <VoiceWave large state={isMuted && callActivityState === "listening" ? "idle" : callActivityState} />
         </div>
 
         <div className={`call-status ${callActivityState}`} role="status">{statusText[callActivityState]}</div>

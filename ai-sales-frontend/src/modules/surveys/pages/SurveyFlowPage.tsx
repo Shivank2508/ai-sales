@@ -58,7 +58,7 @@ export const SurveyFlowPage: React.FC = () => {
       <div
         className="card shadow-sm border p-4 d-flex flex-column align-items-center gap-3 overflow-x-auto"
         style={{
-          background: "radial-gradient(circle at center, rgba(99, 102, 241, 0.04) 1px, transparent 1px)",
+          background: "radial-gradient(circle at center, rgba(249, 115, 22, 0.08) 1px, transparent 1px)",
           backgroundSize: "20px 20px",
           minHeight: "650px",
         }}
@@ -93,7 +93,7 @@ export const SurveyFlowPage: React.FC = () => {
                   style={{
                     width: "100%",
                     maxWidth: "580px",
-                    borderLeft: "4px solid #6366f1",
+                    borderLeft: "4px solid var(--bs-primary)",
                   }}
                 >
                   {/* Top Bar */}

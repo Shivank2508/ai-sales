@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Navigate } from "react-router-dom";
+import { VoiceWave } from "../../components/common/VoiceWave";
 import { axiosInstance } from "../../services/api/apiClient";
 import { getUser, saveSession } from "./session";
 
@@ -30,7 +31,8 @@ export const LoginPage: React.FC = () => {
   return (
     <main className="login-page">
       <div className="card p-4">
-        <h1 className="h4 fw-bold mb-4">Log in to AgentFlow</h1>
+        <VoiceWave />
+        <h1 className="h4 fw-bold mt-3 mb-4">Log in to AgentFlow</h1>
         <form
           onSubmit={(e) => {
             e.preventDefault();

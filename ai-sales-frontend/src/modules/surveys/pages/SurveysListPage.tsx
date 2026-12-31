@@ -266,7 +266,7 @@ export const SurveysListPage: React.FC = () => {
                         {campName ? (
                           <span
                             className="badge bg-purple-subtle text-purple border"
-                            style={{ backgroundColor: "#f3e8ff", color: "#6b21a8", borderColor: "#d8b4fe" }}
+                            style={{ backgroundColor: "var(--bs-primary-bg-subtle)", color: "var(--bs-primary-text-emphasis)", borderColor: "var(--bs-primary-border-subtle)" }}
                           >
                             Campaign: {campName}
                           </span>
